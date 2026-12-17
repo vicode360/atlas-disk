@@ -1,5 +1,4 @@
-# Audit third-party packages for the shipped Windows target. Atlas's own
-# redistribution license is not decided in this PR.
+# Audit the application and locked Windows dependency graph.
 param(
     [string]$DenyExecutable = 'cargo-deny',
     [string]$AdvisoryDbPath

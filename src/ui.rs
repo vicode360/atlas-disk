@@ -369,6 +369,7 @@ pub fn button(ui: &Ui, r: Rect, glyph: &str, txt: &str, primary: bool) -> bool {
     let resp = ui
         .interact(r, ui.id().with((glyph, txt)), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, txt));
     let p = ui.painter();
     let hover = resp.hovered() || resp.has_focus();
     let pressed = ui.ctx().animate_bool_with_time(
@@ -587,11 +588,18 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                         p,
                         pos2(right, r.top() + 25.),
                         Align2::RIGHT_CENTER,
-                        detail,
+                        &detail,
                         14.,
                         false,
                         c.sub,
                     );
+                    resp.widget_info(|| {
+                        WidgetInfo::labeled(
+                            WidgetType::Button,
+                            true,
+                            format!("{} · {}", d.title, detail),
+                        )
+                    });
                     let rail = rect(l, r.top() + 49., right - l, 5.);
                     p.rect_filled(rail, 3., c.line);
                     if d.capacity > 0 {

@@ -328,3 +328,24 @@ fn zero_byte_removal_does_not_change_occupied_space() {
     assert_eq!((t.files, t.size, t.dirs), (0, 0, 1));
     assert!(t.detach(&sel.path, sel.id, false, None).is_none());
 }
+
+#[test]
+fn long_unicode_paths_and_empty_folders_survive_scan() {
+    let f = Fixture::new();
+    let mut dir = f.base();
+    for _ in 0..8 {
+        dir = dir.join("Pasta longa com espaço e acentuação");
+        fs::create_dir(&dir).unwrap();
+    }
+    fs::create_dir(dir.join("空")).unwrap();
+    fs::write(dir.join("ação-📁.txt"), [1; 4096]).unwrap();
+    let data = Shared::default();
+    let stats = Stats::default();
+    scan(&f.base(), &stats, 2, &data);
+    let tree = data.read().unwrap();
+    assert_eq!(stats.errors.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!((tree.dirs, tree.files), (10, 1));
+    let nodes = || tree.branches.iter().flat_map(|branch| &branch.nodes);
+    assert!(nodes().any(|node| &*node.name == "ação-📁.txt" && node.logical == 4096));
+    assert!(nodes().any(|node| &*node.name == "空" && node.dir != 0 && node.files == 0));
+}

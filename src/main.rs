@@ -12,6 +12,8 @@ use removal::Target;
 mod scan;
 mod search;
 mod ui;
+#[cfg(test)]
+mod validation;
 use crate::{
     map::{path_of, tint, Action, Layer, Map},
     scan::*,

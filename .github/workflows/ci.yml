@@ -48,6 +48,10 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not ($log -match 'test result: ok. 2 passed')) {
             throw 'Expected both real NTFS fixtures to pass on disposable data.'
           }
+      - name: Check sparse, compressed and access-denied entries
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 3
+        run: ./.github/scripts/check-ntfs.ps1
       - name: Require EN and PT-BR regression coverage
         run: |
           $log = cargo test --locked --release --bin Atlas -- lang::tests::

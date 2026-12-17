@@ -26,6 +26,7 @@ pub enum Next {
 fn row(ui: &mut Ui, label: &str, glyph: &str, danger: bool) -> bool {
     let c = colors(ui.visuals().dark_mode);
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     let selected = resp.hovered() || resp.has_focus();
     let fg = if danger { c.danger } else { c.ink };
     if selected {
