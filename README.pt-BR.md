@@ -88,3 +88,7 @@ Comparação da versão 0.2 com a 0.3 em release, com aquecimento separado e ord
 
 - Desenho do mapa em CPU, incluindo tesselação egui. Cenário sintético de 2.000 itens em cinco pastas, 1360 × 768. Mediana de cinco medianas de 180 quadros após 20 de aquecimento por execução. 1,737 ms na versão anterior e 0,929 ms na nova. Esse indicador não mede GPU ou FPS na tela.
 - Leitura de 36.865 arquivos e 8.356 pastas do registro local de fontes do Cargo. Medianas de 13 leituras por versão com cache aquecido e dez threads. 82 ms e 80 ms. As duas versões retornaram 1.229.906.136 bytes e zero falhas na amostra. A diferença de tempo da varredura é pequena em relação à variação entre leituras.
+
+## Benchmark NTFS
+
+Compile com `cargo build --release --locked --bin bench`. Em uma árvore sintética, `bench.exe <pasta> --ntfs` compara os identificadores com a [enumeração da MFT](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_enum_usn_data), lê o [diário USN](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_usn_journal), atualiza os ramos afetados e compara o resultado com outra leitura completa. As consultas abrangem o volume em modo de leitura. O benchmark descarta registros alheios à árvore, imprime apenas métricas agregadas e não pede elevação. `ntfs=fallback` indica que a leitura normal rodou sem validar o caminho rápido. Siga o [protocolo de medição](docs/Atlas-0.7-protocolo-de-benchmark.md) antes de interpretar os tempos. O Atlas.exe continua usando o scanner normal.
