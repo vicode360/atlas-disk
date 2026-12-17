@@ -1,0 +1,6 @@
+/target/
+/atlas-check-*
+*.log
+*.exe
+*.pdb
+.env

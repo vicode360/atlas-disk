@@ -1,0 +1,1008 @@
+use crate::{scan::*, ui::*};
+use eframe::egui::*;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
+
+pub fn path_of(t: &Tree, base: &Path, mut d: usize) -> PathBuf {
+    let mut parts = Vec::new();
+    while let Some((parent, slot)) = t.branches.get(d).and_then(|x| x.parent) {
+        parts.push(&*t.branches[parent].nodes[slot].name);
+        d = parent;
+    }
+    let mut out = base.to_owned();
+    out.extend(parts.into_iter().rev());
+    out
+}
+pub enum Action {
+    List(usize),
+    File(usize, usize),
+    Toggle(usize, bool),
+}
+struct Tile {
+    slot: usize,
+    n: Node,
+    weight: f64,
+    captions: std::cell::OnceCell<Captions>,
+    split: std::cell::Cell<Option<usize>>,
+}
+struct Captions {
+    amount: String,
+    compact: String,
+    tiny: String,
+    count: String,
+}
+impl Captions {
+    fn new(n: &Node) -> Self {
+        let amount = size(n.size);
+        let compact = amount.replace(' ', "");
+        let tiny = if compact.len() > 5 {
+            let (f, u) = amount.split_once(' ').unwrap_or(("0", "B"));
+            format!("{:.0}{u}", f.replace(',', ".").parse::<f64>().unwrap_or(0.))
+        } else {
+            compact.clone()
+        };
+        let count = if n.dir != 0 {
+            format!(
+                "{} {}",
+                group(n.files),
+                if n.files == 1 { "arquivo" } else { "arquivos" }
+            )
+        } else {
+            String::new()
+        };
+        Self {
+            amount,
+            compact,
+            tiny,
+            count,
+        }
+    }
+}
+
+struct Fold {
+    phase: f32,
+    origin: Vec2,
+}
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+#[derive(Default)]
+pub struct Map {
+    layers: HashMap<usize, Vec<Tile>>,
+    folds: HashMap<usize, Fold>,
+    origin: Vec2,
+    velocity: Vec2,
+    dragging: bool,
+
+    pub open: HashMap<usize, bool>,
+    pub zoom: f32,
+    offset: Vec2,
+    focus: Option<(f32, Vec2)>,
+
+    pub motion: bool,
+    pub hover: Option<(usize, usize)>,
+    pub hit: Option<Action>,
+}
+fn expanded(n: &Node, depth: usize, sum: u64, open: &HashMap<usize, bool>, visible: bool) -> bool {
+    n.dir != 0
+        && open.get(&n.dir).copied().unwrap_or(
+            depth == 0 && n.size as f64 > sum as f64 * if visible { 0.047 } else { 0.065 },
+        )
+}
+impl Map {
+    pub fn toggle(&mut self, d: usize, on: bool, animate: bool) {
+        self.motion = animate;
+        self.open.insert(d, on);
+        if animate {
+            self.folds.entry(d).or_insert(Fold {
+                phase: if on { 0. } else { 1. },
+                origin: self.origin,
+            });
+        }
+    }
+    fn tick(&mut self, dt: f32) {
+        let mut closed = false;
+        self.folds.retain(|d, f| {
+            let on = self.open[d];
+            f.phase = (f.phase + if on { dt / 0.215 } else { -dt / 0.158 }).clamp(0., 1.);
+            if !on && f.phase == 0. {
+                closed = true;
+            }
+            if on {
+                f.phase < 1.
+            } else {
+                f.phase > 0.
+            }
+        });
+        if closed {
+            self.layers
+                .retain(|d, _| self.open.get(d) != Some(&false) || self.folds.contains_key(d));
+        }
+    }
+    pub fn snapshot(&mut self, t: &Tree) {
+        let mut keep = HashSet::new();
+        self.collect(t, ROOT, 0, t.size, &mut keep);
+        self.layers.retain(|id, _| keep.contains(id));
+    }
+    fn collect(&mut self, t: &Tree, d: usize, depth: usize, sum: u64, keep: &mut HashSet<usize>) {
+        let Some(branch) = t.branches.get(d) else {
+            return;
+        };
+        if depth >= 128 {
+            return;
+        }
+        keep.insert(d);
+        let mut order: Vec<_> = branch
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.size > 0)
+            .collect();
+        let cmp =
+            |a: &(usize, &Node), b: &(usize, &Node)| b.1.size.cmp(&a.1.size).then(a.0.cmp(&b.0));
+        const MAX: usize = 700;
+        if order.len() > MAX {
+            order.select_nth_unstable_by(MAX, cmp);
+            order.truncate(MAX);
+        }
+        order.sort_unstable_by(cmp);
+        let mut prev: HashMap<_, _> = self
+            .layers
+            .remove(&d)
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| (x.slot, (i, x)))
+            .collect();
+        // Limit movement of close neighbors during a scan. Retain their old
+        // order inside bands within 18% of the largest item in each band.
+        let first = prev.is_empty();
+        if !first {
+            let mut from = 0;
+            while from < order.len() {
+                let floor = order[from].1.size as f64 * 0.82;
+                let mut to = from + 1;
+                while to < order.len() && order[to].1.size as f64 >= floor {
+                    to += 1;
+                }
+                if to > from + 1 {
+                    order[from..to]
+                        .sort_by_cached_key(|(i, _)| prev.get(i).map_or(usize::MAX, |x| x.0));
+                }
+                from = to;
+            }
+        }
+        let mut v = Vec::with_capacity(order.len() + 1);
+        let mut left = sum;
+        for (slot, n) in order {
+            left = left.saturating_sub(n.size);
+            if expanded(n, depth, sum, &self.open, self.layers.contains_key(&n.dir))
+                || self.folds.contains_key(&n.dir)
+            {
+                self.collect(t, n.dir, depth + 1, n.size, keep);
+            }
+            if let Some((_, mut old)) = prev.remove(&slot) {
+                if old.n.size != n.size || old.n.files != n.files {
+                    old.captions.take();
+                    old.n.size = n.size;
+                    old.n.files = n.files;
+                }
+                v.push(old);
+            } else {
+                v.push(Tile {
+                    slot,
+                    n: n.clone(),
+                    weight: if first { n.size as f64 } else { 1. },
+                    captions: Default::default(),
+                    split: Default::default(),
+                });
+            }
+        }
+        if left > 0 {
+            v.push(Tile {
+                slot: usize::MAX,
+                n: Node {
+                    name: "Outros itens".into(),
+                    size: left,
+                    files: 0,
+                    dir: 0,
+                },
+                weight: prev.get(&usize::MAX).map_or(left as f64, |x| x.1.weight),
+                captions: Default::default(),
+                split: Default::default(),
+            });
+        }
+        self.layers.insert(d, v);
+    }
+    pub fn draw(&mut self, ui: &mut Ui, r: Rect, actual: u64, loading: bool, animate: bool) {
+        self.hit = None;
+        self.hover = None;
+        let dt = ui.input(|i| i.stable_dt).clamp(0.001, 0.06);
+        let a = if animate { 1. - (-dt * 18.).exp() } else { 1. };
+        let freeze =
+            loading && ui.input(|i| i.pointer.any_down() && !i.pointer.is_decidedly_dragging());
+        self.tick(dt);
+        self.motion = !self.folds.is_empty();
+        for layer in self.layers.values_mut() {
+            for tile in layer {
+                let goal = tile.n.size as f64;
+                if !freeze {
+                    tile.weight += (goal - tile.weight) * a as f64;
+                }
+                if (goal - tile.weight).abs() < 1. + goal * 0.002 {
+                    tile.weight = goal;
+                } else {
+                    self.motion = true;
+                }
+            }
+        }
+        if self.motion && (!freeze || !self.folds.is_empty()) {
+            ui.ctx().request_repaint();
+        }
+        self.zoom = self.zoom.max(1.);
+        let hovered = ui.rect_contains_pointer(r);
+        let mut pulling = false;
+        if hovered {
+            let (scroll, pointer, drag) = ui.input(|i| {
+                (
+                    if animate {
+                        i.smooth_scroll_delta.y
+                    } else {
+                        i.raw_scroll_delta.y
+                    },
+                    i.pointer.hover_pos(),
+                    if i.pointer.is_decidedly_dragging() {
+                        i.pointer.delta()
+                    } else {
+                        Vec2::ZERO
+                    },
+                )
+            });
+            if let Some(pos) = pointer {
+                if scroll != 0. || drag != Vec2::ZERO {
+                    self.focus = None;
+                }
+                let before = self.zoom;
+                self.zoom = (self.zoom * (scroll * 0.004).exp()).clamp(1., 128.);
+                self.offset = (pos - r.min) - (pos - r.min - self.offset) * (self.zoom / before);
+                pulling = self.zoom > 1.
+                    && ui.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging());
+                if pulling {
+                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                    let bounded = self.offset.clamp(r.size() * (1. - self.zoom), Vec2::ZERO);
+                    let resistance = 1. / (1. + (self.offset - bounded).length() / 9.);
+                    self.offset += drag * resistance;
+                    self.velocity = ui
+                        .input(|i| i.pointer.velocity())
+                        .clamp(Vec2::splat(-1500.), Vec2::splat(1500.));
+                } else if scroll != 0. {
+                    self.velocity = Vec2::ZERO;
+                }
+            }
+        }
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.focus = Some((1., Vec2::ZERO));
+            self.velocity = Vec2::ZERO;
+        }
+        if let Some((z, dest)) = self.focus {
+            self.zoom += (z - self.zoom) * a;
+            self.offset += (dest - self.offset) * a;
+            if (self.offset - dest).length() < 0.35 && (self.zoom - z).abs() < 0.0003 {
+                self.zoom = z;
+                self.offset = dest;
+                self.focus = None;
+            } else {
+                ui.ctx().request_repaint();
+            }
+        }
+        let min = r.size() * (1. - self.zoom);
+        if !animate || self.zoom <= 1. {
+            self.offset = self.offset.clamp(min, Vec2::ZERO);
+            self.velocity = Vec2::ZERO;
+        } else if !pulling {
+            let edge = self.offset.clamp(min, Vec2::ZERO);
+            if edge != self.offset {
+                self.velocity = Vec2::ZERO;
+                self.offset += (edge - self.offset) * a;
+                if (self.offset - edge).length() < 0.25 {
+                    self.offset = edge;
+                }
+            } else if self.velocity.length() > 2. {
+                self.offset += self.velocity * dt;
+                self.velocity *= (-dt * 13.).exp();
+            } else {
+                self.velocity = Vec2::ZERO;
+            }
+            if self.velocity != Vec2::ZERO || edge != self.offset {
+                ui.ctx().request_repaint();
+            }
+        }
+        if self.dragging && !pulling {
+            ui.ctx().request_repaint();
+        }
+        self.dragging = pulling;
+        // Neither capacity nor the OS used-byte count enters the map geometry.
+        // Keep the full viewport covered even while the gesture springs back.
+        let canvas = covering_rect(r, self.offset, self.zoom);
+        let p = ui.painter_at(r);
+        if actual == 0 {
+            label(
+                &p,
+                r.center(),
+                Align2::CENTER_CENTER,
+                if loading {
+                    "Lendo os primeiros itens…"
+                } else {
+                    "Nenhum espaço mapeado. Confira as permissões ou escolha outra pasta."
+                },
+                16.,
+                true,
+                SUB,
+            );
+            return;
+        }
+        let mut scene = Scene {
+            ui,
+            clip: r,
+            layers: &self.layers,
+            folds: &self.folds,
+            open: &self.open,
+            hover: None,
+            hit: None,
+            small: None,
+            origin: Vec2::splat(0.5),
+            total: actual,
+            alpha: 1.,
+        };
+        scene.paint(ROOT, canvas, 0);
+        if let Some(b) = scene.small {
+            let z = (self.zoom * (168. / b.width()).max(104. / b.height())).clamp(self.zoom, 128.);
+            let dest = (r.size() / 2. - (b.center() - canvas.min) * (z / self.zoom))
+                .clamp(r.size() * (1. - z), Vec2::ZERO);
+            self.focus = Some((z, dest));
+            self.velocity = Vec2::ZERO;
+            ui.ctx().request_repaint();
+        }
+        self.hover = scene.hover;
+        self.hit = scene.hit;
+        self.origin = scene.origin;
+    }
+}
+fn covering_rect(view: Rect, offset: Vec2, zoom: f32) -> Rect {
+    Rect::from_min_size(view.min + offset, view.size() * zoom).union(view)
+}
+// Spatial partition by byte weight. Splits are common edges for both siblings.
+fn partition(v: &[Tile], r: Rect, sum: f64, clip: Rect, f: &mut impl FnMut(&Tile, Rect)) {
+    if v.is_empty() || sum <= 0. || r.width() < 1. || r.height() < 1. || !r.intersects(clip) {
+        return;
+    }
+    if v.len() == 1 || r.width() * r.height() < 5. {
+        f(&v[0], r);
+        return;
+    }
+    let mut cut = 1;
+    let mut a = v[0].weight;
+    while cut < v.len() - 1
+        && a < sum / 2.
+        && (a + v[cut].weight - sum / 2.).abs() < (a - sum / 2.).abs()
+    {
+        a += v[cut].weight;
+        cut += 1;
+    }
+    // Each internal boundary is unique. Avoid flipping a near-square
+    // subdivision back and forth when neighboring byte counts change.
+    let split = &v[cut].split;
+    let axis = match split.get() {
+        Some(last) if r.width().max(r.height()) < 1.16 * r.width().min(r.height()) => last,
+        _ => usize::from(r.width() < r.height()),
+    };
+    split.set(Some(axis));
+    let mut left = r;
+    let mut right = r;
+    left.max[axis] = (r.min[axis] + r.size()[axis] * (a / sum) as f32).round();
+    right.min[axis] = left.max[axis];
+    partition(&v[..cut], left, a, clip, f);
+    partition(&v[cut..], right, sum - a, clip, f);
+}
+pub fn tint(files: u64) -> (Color32, Color32) {
+    match files {
+        0..=1 => (rgb(221, 237, 255), INK),
+        2..=9 => (rgb(195, 223, 255), INK),
+        10..=99 => (rgb(156, 202, 251), INK),
+        100..=999 => (rgb(117, 178, 245), INK),
+        1_000..=9_999 => (rgb(48, 111, 197), WHITE),
+        10_000..=99_999 => (rgb(31, 84, 162), WHITE),
+        100_000..=999_999 => (rgb(22, 65, 136), WHITE),
+        _ => (rgb(15, 46, 101), WHITE),
+    }
+}
+struct Scene<'a> {
+    total: u64,
+    small: Option<Rect>,
+    alpha: f32,
+    origin: Vec2,
+    folds: &'a HashMap<usize, Fold>,
+    open: &'a HashMap<usize, bool>,
+    ui: &'a Ui,
+    clip: Rect,
+    layers: &'a HashMap<usize, Vec<Tile>>,
+    hover: Option<(usize, usize)>,
+    hit: Option<Action>,
+}
+impl Scene<'_> {
+    fn paint(&mut self, d: usize, r: Rect, depth: usize) {
+        let Some(v) = self.layers.get(&d) else { return };
+        let sum = v.iter().map(|t| t.weight).sum();
+        partition(v, r, sum, self.clip, &mut |t, b| {
+            let n = &t.n;
+            let (bg, fg) = tint(n.files);
+            let mut p = self.ui.painter_at(self.clip);
+            let mut alpha = self.alpha;
+            if let Some(f) = self.folds.get(&d) {
+                let center = r.min + r.size() * f.origin;
+                let delay = (b.center().distance(center) / r.size().length()).min(1.) * 0.38;
+                let reveal = ease((f.phase - delay) / (1. - delay));
+                alpha *= reveal;
+            }
+            p.set_opacity(alpha);
+            p.rect_filled(b, 0, bg);
+            if b.width() < 3. || b.height() < 3. {
+                return;
+            }
+            let opened = self.layers.contains_key(&n.dir);
+            let target = self.open.get(&n.dir).copied().unwrap_or(opened);
+            let fold = self.folds.get(&n.dir);
+            let inside = opened && b.width() > 65. && b.height() > 49.;
+            let stacked = inside && b.width() < 109. && b.height() > 74.;
+            let head = if stacked {
+                38.
+            } else if depth == 0 {
+                28.
+            } else {
+                24.
+            };
+            let hot = if inside {
+                Rect::from_min_size(b.min, vec2(b.width(), head))
+            } else {
+                b
+            };
+            let mut hover = false;
+            let info = || t.captions.get_or_init(|| Captions::new(n));
+            if hot.intersects(self.clip) {
+                let hit_rect = hot;
+                let response = self
+                    .ui
+                    .interact(
+                        hit_rect.intersect(self.clip),
+                        Id::new(("node", d, t.slot)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                hover = response.hovered() || response.has_focus();
+                if hover {
+                    self.hover = Some((d, t.slot));
+                    p.rect_filled(
+                        hot,
+                        0,
+                        Color32::from_white_alpha(if fg == WHITE { 13 } else { 46 }),
+                    );
+                }
+                if response.clicked() || response.secondary_clicked() {
+                    if response.clicked()
+                        && !target
+                        && n.dir > 0
+                        && (b.width() < 96. || b.height() < 65.)
+                    {
+                        self.small = Some(b);
+                    }
+                    self.origin = response
+                        .interact_pointer_pos()
+                        .map(|pos| ((pos - b.min) / b.size()).clamp(Vec2::ZERO, Vec2::splat(1.)))
+                        .unwrap_or(Vec2::splat(0.5));
+                    self.hit = Some(if t.slot == usize::MAX {
+                        Action::List(d)
+                    } else if response.secondary_clicked() {
+                        Action::List(if n.dir > 0 { n.dir } else { d })
+                    } else if n.dir > 0 {
+                        Action::Toggle(n.dir, !target)
+                    } else {
+                        Action::File(d, t.slot)
+                    });
+                }
+                if hover {
+                    response.on_hover_ui(|ui| {
+                        ui.set_max_width(390.);
+                        ui.label(RichText::new(&*n.name).font(font(15., true)));
+                        ui.label(format!("{}  ·  {} bytes", info().amount, group(n.size)));
+                        ui.label(format!("{} do total mapeado", percent(n.size, self.total)));
+                        if n.dir > 0 {
+                            ui.label(&info().count);
+                            ui.label(
+                                RichText::new(if inside {
+                                    "Clique no título para recolher"
+                                } else if opened {
+                                    "Role para ampliar ou clique para recolher"
+                                } else {
+                                    "Clique para expandir aqui"
+                                })
+                                .color(SUB),
+                            );
+                        } else if t.slot == usize::MAX {
+                            ui.label("Clique para listar");
+                        } else {
+                            ui.label("Localizar no Explorador");
+                        }
+                    });
+                }
+            }
+            let edge = if hover {
+                rgb(251, 176, 59)
+            } else if fg == WHITE {
+                rgb(162, 197, 239)
+            } else {
+                rgb(98, 146, 202)
+            };
+            if inside {
+                let Captions {
+                    amount, compact, ..
+                } = info();
+                let band = Rect::from_min_size(b.min, vec2(b.width(), head)).intersect(self.clip);
+                if band.is_positive() {
+                    let w = band.width();
+                    let y = band.center().y;
+                    if stacked && w > 42. {
+                        fit(
+                            &p,
+                            rect(band.left() + 4., hot.top() + 1., w - 8., 18.),
+                            &n.name,
+                            12.,
+                            true,
+                            fg,
+                            true,
+                        );
+                        fit(
+                            &p,
+                            rect(band.left() + 4., hot.top() + 18., w - 8., 18.),
+                            compact,
+                            12.,
+                            false,
+                            fg,
+                            true,
+                        );
+                    } else if w >= 92. {
+                        let phase = fold.map_or(1., |f| ease(f.phase));
+                        let angle = phase * std::f32::consts::FRAC_PI_2
+                            + (phase * std::f32::consts::PI).sin() * 0.11;
+                        let rot = emath::Rot2::from_angle(angle);
+                        let pivot = pos2(band.left() + 12., y);
+                        p.add(Shape::line(
+                            [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
+                                .into_iter()
+                                .map(|delta| pivot + rot * delta)
+                                .collect(),
+                            Stroke::new(1.5_f32, fg),
+                        ));
+                        let narrow = w < 155.;
+                        let sr = label(
+                            &p,
+                            pos2(band.right() - if narrow { 4. } else { 8. }, y - 1.),
+                            Align2::RIGHT_CENTER,
+                            if narrow { compact } else { amount },
+                            if narrow { 12. } else { 13. },
+                            true,
+                            fg,
+                        );
+                        let margin = if narrow { 21. } else { 24. };
+                        fit(
+                            &p,
+                            rect(
+                                band.left() + margin,
+                                hot.top(),
+                                sr.left() - band.left() - margin - 4.,
+                                head,
+                            ),
+                            &n.name,
+                            if narrow { 12.5 } else { 14. },
+                            true,
+                            fg,
+                            false,
+                        );
+                    } else {
+                        fit(&p, band.shrink2(vec2(3., 0.)), amount, 12., true, fg, true);
+                    }
+                }
+                let inner = Rect::from_min_max(b.min + vec2(2., head), b.max - vec2(2., 2.));
+                let outer_clip = self.clip;
+                let parent_alpha = self.alpha;
+                self.alpha = alpha;
+                if let Some(f) = fold {
+                    let k = ease(f.phase);
+                    let point = inner.min + inner.size() * f.origin;
+                    let reveal = Rect::from_min_max(
+                        point + (inner.min - point) * (0.78 + 0.22 * k),
+                        point + (inner.max - point) * (0.78 + 0.22 * k),
+                    );
+                    self.clip = outer_clip.intersect(reveal);
+                }
+                self.paint(n.dir, inner, depth + 1);
+                self.clip = outer_clip;
+                self.alpha = parent_alpha;
+            } else {
+                let vis = b.intersect(self.clip);
+                let w = vis.width();
+                let h = vis.height();
+                let caption = || {
+                    if w < 57. {
+                        &info().tiny
+                    } else if w < 68. {
+                        &info().compact
+                    } else {
+                        &info().amount
+                    }
+                };
+                if w > 42. && h > 30. {
+                    let big = w > 165. && h > 115.;
+                    let mid = w > 92. && h > 60.;
+                    let roomy = w > 250. && h > 175.;
+                    let pt = if roomy {
+                        22.
+                    } else if big {
+                        18.
+                    } else if mid {
+                        15.
+                    } else {
+                        12.
+                    };
+                    let py = if roomy {
+                        30.
+                    } else if big {
+                        24.
+                    } else if mid {
+                        20.
+                    } else {
+                        15.
+                    };
+                    let cy = vis.center().y;
+                    fit(
+                        &p,
+                        rect(vis.left() + 4., cy - py - 1., w - 8., py + 1.),
+                        &n.name,
+                        pt,
+                        true,
+                        fg,
+                        true,
+                    );
+                    fit(
+                        &p,
+                        rect(vis.left() + 2., cy, w - 4., py + 1.),
+                        caption(),
+                        if roomy {
+                            19.
+                        } else if big {
+                            16.
+                        } else if mid {
+                            14.
+                        } else {
+                            12.
+                        },
+                        false,
+                        fg,
+                        true,
+                    );
+                    if big {
+                        let pad = if roomy { 14. } else { 10. };
+                        let sr = label(
+                            &p,
+                            vis.right_bottom() - vec2(pad, pad),
+                            Align2::RIGHT_BOTTOM,
+                            percent(n.size, self.total),
+                            13.,
+                            true,
+                            fg,
+                        );
+                        if n.dir != 0 {
+                            fit(
+                                &p,
+                                rect(
+                                    vis.left() + pad,
+                                    vis.bottom() - pad - 18.,
+                                    sr.left() - vis.left() - pad - 6.,
+                                    18.,
+                                ),
+                                &info().count,
+                                13.,
+                                false,
+                                fg,
+                                false,
+                            );
+                        }
+                        if n.dir != 0 {
+                            icon(
+                                &p,
+                                rect(vis.left() + pad, vis.top() + pad, 18., 18.),
+                                "folder",
+                                fg,
+                            );
+                        }
+                    }
+                    if big && n.dir > 0 {
+                        icon(
+                            &p,
+                            rect(vis.right() - 27., vis.top() + 11., 15., 15.),
+                            "close",
+                            fg,
+                        );
+                    } else if n.dir > 0 && w > 76. && h > 60. {
+                        icon(
+                            &p,
+                            rect(vis.left() + 6., vis.top() + 5., 13., 13.),
+                            "close",
+                            fg,
+                        );
+                    }
+                } else if w > 104. && h >= 17. {
+                    let sr = label(
+                        &p,
+                        vis.right_center() - vec2(4., 1.),
+                        Align2::RIGHT_CENTER,
+                        &info().amount,
+                        12.,
+                        false,
+                        fg,
+                    );
+                    fit(
+                        &p,
+                        rect(vis.left() + 4., vis.top(), sr.left() - vis.left() - 8., h),
+                        &n.name,
+                        12.,
+                        true,
+                        fg,
+                        false,
+                    );
+                } else if w > 45. && h >= 16. {
+                    fit(
+                        &p,
+                        vis.shrink2(vec2(2., 0.)),
+                        caption(),
+                        12.,
+                        false,
+                        fg,
+                        true,
+                    );
+                }
+            }
+            if hover {
+                p.rect_stroke(b, 0, Stroke::new(2.0_f32, edge), StrokeKind::Inside);
+            } else {
+                p.line_segment([b.left_top(), b.right_top()], Stroke::new(1.0_f32, edge));
+                p.line_segment([b.left_top(), b.left_bottom()], Stroke::new(1.0_f32, edge));
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn dir(name: &str, d: usize, size: u64) -> Node {
+        Node {
+            name: name.into(),
+            dir: d,
+            size,
+            files: 3,
+        }
+    }
+    fn tree() -> Tree {
+        let mut t = Tree::default();
+        t.branches.resize_with(9, Branch::default);
+        t.size = 1000;
+        t.branches[ROOT].nodes = vec![dir("Users", 2, 640), dir("Program Files", 3, 360)];
+        t.branches[2].nodes = vec![dir("Perfil", 4, 640)];
+        t.branches[3].nodes = vec![dir("JetBrains", 5, 360)];
+        t.branches[4].nodes = vec![dir("AppData", 6, 480), dir("Downloads", 7, 160)];
+        t.branches[5].nodes = vec![dir("CLion", 8, 360)];
+        t.branches[6].nodes = vec![dir("Local", 0, 480)];
+        t
+    }
+    fn frame(ctx: &Context, map: &mut Map, events: Vec<Event>) {
+        let r = rect(0., 0., 1000., 600.);
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(r),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| map.draw(ui, r, 1000, false, false));
+            },
+        );
+    }
+    fn click(ctx: &Context, map: &mut Map, t: &Tree, pos: Pos2) -> (usize, bool) {
+        frame(ctx, map, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                map,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        if let Some(Action::Toggle(d, on)) = map.hit.take() {
+            map.toggle(d, on, false);
+            map.snapshot(t);
+            (d, on)
+        } else {
+            panic!("click at {pos:?}, hover {:?}", map.hover)
+        }
+    }
+    #[test]
+    fn users_and_program_files_stay_side_by_side() {
+        let ctx = Context::default();
+        fonts(&ctx);
+        let t = tree();
+        let mut m = Map::default();
+        m.snapshot(&t);
+        frame(&ctx, &mut m, vec![]);
+        assert_eq!(click(&ctx, &mut m, &t, pos2(250., 300.)), (4, true));
+        assert_eq!(click(&ctx, &mut m, &t, pos2(800., 300.)), (5, true));
+        assert_eq!(click(&ctx, &mut m, &t, pos2(150., 150.)), (6, true));
+        assert_eq!(click(&ctx, &mut m, &t, pos2(65., 40.)), (4, false));
+        assert!(
+            m.layers.contains_key(&2) && m.layers.contains_key(&5) && !m.layers.contains_key(&4)
+        );
+        assert_eq!(click(&ctx, &mut m, &t, pos2(65., 140.)), (4, true));
+        assert!(m.layers.contains_key(&6));
+        assert_eq!(click(&ctx, &mut m, &t, pos2(55., 12.)), (2, false));
+        assert!(m.layers.contains_key(&5) && !m.layers.contains_key(&2));
+    }
+    #[test]
+    fn reversible_transition() {
+        let t = tree();
+        let mut m = Map::default();
+        m.snapshot(&t);
+        m.toggle(4, true, true);
+        m.snapshot(&t);
+        m.tick(0.10);
+        let a = m.folds[&4].phase;
+        m.toggle(4, false, true);
+        assert_eq!(m.folds[&4].phase, a);
+        m.tick(0.03);
+        assert!(m.folds[&4].phase < a);
+        m.tick(0.2);
+        assert!(!m.layers.contains_key(&4));
+    }
+    #[test]
+    fn area_sums_to_full_view_during_growth() {
+        let mut t = tree();
+        let mut m = Map::default();
+        for w in [700., 1380., 2240.] {
+            let view = rect(12., 108., w, 563.);
+            for (x, y) in [
+                (1, 1),
+                (10, 1),
+                (10, 9),
+                (800, 295),
+                (900, 835),
+                (1023, 835),
+            ] {
+                t.size = x + y;
+                t.branches[ROOT].nodes[0].size = x;
+                t.branches[ROOT].nodes[1].size = y;
+                m.snapshot(&t);
+                let layer = m.layers.get_mut(&ROOT).unwrap();
+                for _ in 0..5 {
+                    for tile in layer.iter_mut() {
+                        tile.weight += (tile.n.size as f64 - tile.weight) * 0.25;
+                    }
+                    let mut area = 0.;
+                    partition(
+                        layer,
+                        view,
+                        layer.iter().map(|tile| tile.weight).sum(),
+                        view,
+                        &mut |_, r| area += r.area(),
+                    );
+                    assert_eq!(area, view.area());
+                }
+            }
+            for delta in [vec2(-36., 17.), vec2(44., 88.), vec2(-w - 12., -600.)] {
+                assert_eq!(covering_rect(view, delta, 2.).intersect(view), view);
+            }
+        }
+    }
+    #[test]
+    fn similar_sizes_do_not_swap_positions() {
+        let mut t = tree();
+        let mut m = Map::default();
+        t.branches[ROOT].nodes[0].size = 505;
+        t.branches[ROOT].nodes[1].size = 495;
+        m.snapshot(&t);
+        t.branches[ROOT].nodes[0].size = 505;
+        t.branches[ROOT].nodes[1].size = 518;
+        t.size = 1023;
+        m.snapshot(&t);
+        assert_eq!(m.layers[&ROOT][0].slot, 0);
+    }
+    #[test]
+    fn area_tracks_bytes() {
+        let t = tree();
+        let mut m = Map::default();
+        m.snapshot(&t);
+        let v = &m.layers[&ROOT];
+        let r = rect(0., 0., 1000., 600.);
+        let mut widths = vec![];
+        partition(v, r, 1000., r, &mut |_, b| widths.push(b.width()));
+        assert_eq!(widths, vec![640., 360.]);
+    }
+}
+
+#[cfg(test)]
+mod perf {
+    use super::*;
+    #[test]
+    #[ignore = "manual performance comparison"]
+    fn cpu_frames() {
+        let ctx = Context::default();
+        fonts(&ctx);
+        let mut t = Tree::default();
+        t.branches.resize_with(7, Branch::default);
+        for i in 2..7 {
+            let mut bytes = 0;
+            for j in 1..=400 {
+                let size = 4_000_000_000u64 / (j as u64 * j as u64 + i as u64);
+                t.branches[i].nodes.push(Node {
+                    name: format!("arquivo_{i}_{j}.dll").into(),
+                    size,
+                    dir: 0,
+                    files: 1,
+                });
+                bytes += size;
+            }
+            t.size += bytes;
+            t.branches[ROOT].nodes.push(Node {
+                name: format!("Pasta {i}").into(),
+                size: bytes,
+                dir: i,
+                files: 400,
+            });
+        }
+        let mut m = Map::default();
+        m.snapshot(&t);
+        let mut frames = vec![];
+        let r = rect(0., 0., 1360., 768.);
+        for k in 0..200 {
+            let before = std::time::Instant::now();
+            let out = ctx.run(
+                RawInput {
+                    time: Some(k as f64 / 60.),
+                    screen_rect: Some(r),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default()
+                        .frame(Frame::NONE)
+                        .show(ctx, |ui| m.draw(ui, r, t.size, false, false));
+                },
+            );
+            let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
+            std::hint::black_box(&primitives);
+            if k >= 20 {
+                frames.push(before.elapsed().as_micros());
+            }
+        }
+        frames.sort_unstable();
+        println!("frame: p50 {}us p95 {}us", frames[90], frames[171]);
+    }
+}
