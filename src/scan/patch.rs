@@ -45,6 +45,22 @@ impl Tree {
             }
             dir = n.dir;
         };
+        self.detach_slot(dir, slot, id, parent_time)
+    }
+
+    // Partial permanent removals report original slots, sorted from high
+    // to low within each parent so swap_remove cannot invalidate pending work.
+    pub(crate) fn detach_slot(
+        &mut self,
+        dir: usize,
+        slot: usize,
+        id: u64,
+        parent_time: Option<i64>,
+    ) -> Option<()> {
+        let current = self.branches.get(dir)?.nodes.get(slot)?;
+        if !self.complete || id == 0 || current.identity != id {
+            return None;
+        }
         let node = self.branches[dir].nodes.swap_remove(slot);
         let mut touched = HashSet::new();
         self.forget_link((dir, slot), &node, &mut touched);

@@ -23,7 +23,7 @@ These are manual setup and verification steps. A local copy of the configuration
 | Root, protected directory or running application | No removal starts. Ordinary documents remain browsable. |
 | Escape or Cancel in either confirmation | The original and external sentinels are unchanged. |
 | Recycle Bin requested | Either verify that Windows recycled exactly the selected item, or that Atlas refused before any removal. Permanent fallback is never a pass. |
-| Partial failure | Report the uncertainty, block further actions and wait for an explicit refresh. |
+| Partial failure | Report the affected item, reflect only confirmed removals and verify that the map stays usable. |
 | Valid individual permanent action | Verify the confirmed target was removed, external sentinels survived and the map refreshed. |
 
 Record unsupported cases as limitations, not passes. Hold back distribution on a wrong target or unexpected permanent removal. Use the [beta validation record](beta-validation.md) to track remaining release checks.

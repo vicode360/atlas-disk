@@ -60,7 +60,7 @@ try {
     $zip = [IO.Compression.ZipFile]::Open($archive, [IO.Compression.ZipArchiveMode]::Create)
     try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $exe, 'Atlas.exe')
-        foreach ($doc in 'LICENSE','docs/beta-validation.md','docs/atlas-map.png','README.md','README.pt-BR.md','CHANGELOG.md','ROADMAP.md','ROADMAP.pt-BR.md','SECURITY.md','SUPPORT.md','docs/Atlas-0.7-protocolo-de-benchmark.md') {
+        foreach ($doc in 'LICENSE','docs/RustyFiles-LICENSE.txt','docs/beta-validation.md','docs/atlas-map.png','README.md','README.pt-BR.md','CHANGELOG.md','ROADMAP.md','ROADMAP.pt-BR.md','SECURITY.md','SUPPORT.md','docs/Atlas-0.7-protocolo-de-benchmark.md') {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path -LiteralPath $doc).Path,$doc)
         }
         $thirdParty = [IO.StreamWriter]::new($zip.CreateEntry('THIRD-PARTY-NOTICES.txt').Open())
