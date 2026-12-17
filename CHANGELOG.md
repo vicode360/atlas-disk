@@ -1,6 +1,26 @@
 # Atlas changelog
 
-## 0.5.1 (unreleased)
+## 0.9.0-alpha.1 (private preview)
+
+- Compare local folder snapshots and review verified duplicate files. History and cache are optional and store plaintext metadata locally.
+- Add an experimental MFT and USN comparison to the benchmark. The desktop scanner still performs a full scan.
+- This build targets fixed local NTFS volumes on Windows x64. Concurrent changes may interrupt file operations. Test on disposable data.
+
+## 0.8.0-alpha.1
+
+- Opt in to live updates and switch between density, type and age. Stop monitoring and refresh before removing files.
+
+## 0.7.0-alpha.2
+
+- Reopen a verified location with a dated, read-only cache while the fresh scan runs. Limit writes to a single local owner.
+
+## 0.6.0
+
+- Search the open scan with Ctrl+K. Select multiple results to inspect totals and copy paths.
+
+## 0.5.1
+
+- Verify the volume, ancestor chain and target before removal. Bind permanent deletion to checked handles and verify the object after the Windows Shell moves it to the Recycle Bin.
 
 - Add Windows x64 MSVC checks for builds, formatting, Clippy, tests, documentation and a synthetic benchmark.
 - Add a Windows dependency audit policy, weekly Cargo and Actions update configuration, contribution guides and issue templates.
