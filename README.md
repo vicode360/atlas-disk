@@ -1,60 +1,27 @@
-# Atlas 0.4 para Windows x64
+# Atlas 0.5
 
-Execute Atlas.exe e clique em um disco. Para analisar só uma pasta, use Escolher pasta ou arraste-a até a janela. A varredura não altera os arquivos. O tema escuro é o padrão. Clique no sol ou na lua para alternar entre claro e escuro. O aplicativo grava a preferência em `%LOCALAPPDATA%\Atlas\theme.txt`. A animação respeita a preferência de efeitos do Windows ao iniciar.
+A live disk map for Windows x64, built with Rust and egui. [Português](README.pt-BR.md)
 
-## Explorar o mapa
+Open **Atlas.exe** and pick a drive, choose a folder, or drop a folder onto the window. Scans are read-only. English and dark mode are the defaults. Click **EN** to switch to Portuguese or **PT** to restore English. Language and theme preferences are saved under `%LOCALAPPDATA%\Atlas`.
 
-- O tamanho do bloco representa os bytes alocados. A intensidade do azul indica a contagem de arquivos em faixas de 1, 2–9, 10–99, 100–999, 1.000–9.999, 10.000–99.999 e 100.000 ou mais.
-- Clique em uma pasta para revelar o próximo nível no mesmo bloco. Clique no cabeçalho com o nome para recolher. Vários ramos podem ficar abertos. As pastas maiores da raiz já começam expandidas.
-- Use a roda para ampliar no cursor, arraste para deslocar e pressione Esc para ajustar. Blocos pequenos podem acionar ampliação automática. Passe o cursor para ler valores completos.
-- Clique com o botão direito numa pasta e escolha **Ver conteúdo** para listar seus itens. O botão Conteúdo lista a raiz. A lista permite filtrar por nome, copiar o caminho e abrir o Explorador. Um clique em arquivo pede ao Explorador que o localize.
-- F5 repete a análise da raiz. Parar preserva a leitura parcial. Nova análise abre a seleção.
-- Ctrl+F abre o filtro da pasta exibida na lista. Se a lista estiver fechada, começa pela raiz da análise.
-- Clique no resumo junto à barra de cobertura ou no aviso no rodapé para consultar as falhas registradas. São guardados na memória até 160 exemplos por análise. Clique em um caminho para copiá-lo ou em Copiar lista para copiar os exemplos.
+## Explore
 
-## Remover arquivos e pastas
+- Click a folder to expand it in place. Click its header to collapse it.
+- Scroll to zoom, drag to pan, and press Esc to fit the map.
+- Hover for file counts and percentages. Open the info panel for scan statistics, the color key and read errors.
+- Ctrl+F filters the current file list. F5 rescans the selected root.
+- Right-click a file or folder to open it in Explorer, copy its path, or remove it. **Move to Recycle Bin** and **Delete permanently** require separate confirmations. The latter cannot be undone. Removing a folder includes all its current contents, even items omitted from the scan.
 
-Clique com o botão direito no arquivo, na pasta ou no título de uma pasta expandida. O menu também funciona na lista **Conteúdo**. Confira o caminho completo e a ação antes de confirmar. Esc ou **Cancelar** fecha a confirmação.
+## Reading the map
 
-- **Mover para a Lixeira** usa a Lixeira do Windows. O espaço continua ocupado até a remoção definitiva. O Atlas solicita reciclagem e bloqueia uma exclusão direta sinalizada pelo Windows. Se o Windows não confirmar o envio, o Atlas informa a falha. A aplicação não repete o pedido em modo permanente.
-- **Excluir permanentemente** remove o item sem passar pela Lixeira, com confirmação separada. Uma pasta inclui todo o conteúdo atual, inclusive arquivos que não apareceram no mapa. Em caso de erro, a remoção da árvore pode ser parcial.
-- As operações verificam o identificador do item na unidade, o tipo e o caminho. Raízes de volumes, alguns diretórios do sistema, links e caminhos sem identificador válido não estão disponíveis para exclusão. O Atlas não pede elevação.
-- Após uma operação bem-sucedida, o mapa é atualizado automaticamente. O Atlas procura manter os ramos abertos na mesma unidade.
+Tiles share all available space from the first measured bytes. Area represents allocated size, and darker blue means more files. The footer compares the mapped bytes to the used space reported by Windows at scan start. This measures coverage, not time remaining. A completed scan may show less than 100% due to access restrictions, skipped reparse points and filesystem metadata.
 
-## Interpretar os números
+## Build and test
 
-A partir do primeiro item com espaço alocado, o mapa sempre ocupa toda a área disponível, inclusive durante a leitura, após o cancelamento e ao terminar com dados parciais. A área e a porcentagem de cada bloco têm como referência os bytes já encontrados. A área de um filho é proporcional ao seu peso dentro do espaço interno do pai, descontada a faixa do título. Durante a animação, a área converge para o valor mostrado no rótulo.
+Use Rust stable with the Windows x64 MSVC toolchain and Windows SDK.
 
-Para um disco, a barra do cabeçalho compara o total encontrado com o espaço usado informado pelo Windows no começo. Não é uma estimativa do tempo restante. Se forem identificados 10 GB em 100 GB usados, a barra indica 10% e o mapa distribui toda a área entre os 10 GB. Um item de 4 GB representa 40% desse mapa. Para uma pasta isolada, a interface só informa os bytes encontrados.
+    cargo build --locked --release
+    cargo test --locked --release --bin Atlas
+    cargo clippy --locked --release --all-targets -- -D warnings
 
-Unidades em base 1024, como no Explorador. O scanner usa AllocationSize do fluxo principal e contabiliza os bytes de um ID de arquivo uma vez, no primeiro caminho recebido. Em varreduras paralelas esse caminho pode mudar. A contagem de nomes inclui hard links. Pastas sem permissão, fluxos alternativos, metadados do volume e pontos de reanálise podem explicar diferenças. A leitura ocorre em um disco em uso, sem snapshot. Otimizado para NTFS local.
-
-Até 700 itens por pasta são desenhados individualmente. O restante é agregado em Outros itens. A lista apresenta também arquivos de tamanho zero. Pastas com erros podem ficar sem área visível.
-
-## Construir e testar
-
-Rust x64 MSVC, Windows SDK e ferramentas de compilação do Visual Studio.
-
-    cargo build --release --locked
-    cargo test --release --locked --bin Atlas
-    cargo clippy --release --locked --bin Atlas -- -D warnings
-    cargo test --release --locked --bin Atlas cpu_frames -- --ignored --nocapture
-    target\release\bench.exe C:\ 10
-
-O benchmark executa só o scanner. O cache do Windows, a atividade no disco e as permissões afetam o tempo de cada leitura. Para comparar, use a mesma raiz, permissões e política de links, e registre a primeira leitura separadamente.
-
-## Implementação
-
-GetFileInformationByHandleEx, lotes de 64 KiB reutilizados por thread e até 10 workers Rayon na interface. O canal limitado separa a enumeração da agregação, que soma as alterações em cada ancestral. O egui mantém apenas os ramos visíveis no modelo de exibição. As animações usam tempo real e o desenho não bloqueia a continuação da varredura.
-
-https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_both_dir_info
-
-
-O teste de integração da Lixeira é opcional. Execute `cargo test --release --locked --bin Atlas disposable_windows_fixture -- --ignored` para criar itens temporários de teste e exercitar as duas opções. Duas entradas de teste podem ficar na Lixeira. Não há esvaziamento automático.
-
-## Validação local da versão 0.3
-
-Comparação da versão 0.2 com a 0.3 em release, com aquecimento separado e ordem alternada no mesmo PC. Os resultados variam com o disco, a carga e o cache do Windows.
-
-- Desenho do mapa em CPU, incluindo tesselação egui. Cenário sintético de 2.000 itens em cinco pastas, 1360 × 768. Mediana de cinco medianas de 180 quadros após 20 de aquecimento por execução. 1,737 ms na versão anterior e 0,929 ms na nova. Esse indicador não mede GPU ou FPS na tela.
-- Leitura de 36.865 arquivos e 8.356 pastas do registro local de fontes do Cargo. Medianas de 13 leituras por versão com cache aquecido e dez threads. 82 ms e 80 ms. As duas versões retornaram 1.229.906.136 bytes e zero falhas na amostra. A diferença de tempo da varredura é pequena em relação à variação entre leituras.
+The optional Recycle Bin integration test operates on disposable fixtures and can leave test entries in the Windows Recycle Bin. It is skipped by default.
