@@ -6,6 +6,7 @@ mod removal;
 use file_ui::{FileDialog as ItemDialog, Next};
 use removal::Target;
 mod scan;
+mod search;
 mod ui;
 use crate::{
     map::{path_of, tint, Action, Map},
@@ -46,6 +47,7 @@ struct Job {
     data: Arc<Shared>,
     worker: Option<mpsc::Receiver<f64>>,
     start: Instant,
+    reference: i64,
     last: Instant,
     elapsed: f64,
     files: u64,
@@ -93,6 +95,7 @@ impl Job {
             data,
             worker: Some(rx),
             start,
+            reference: search::reference_time(),
             last: start - Duration::from_secs(1),
             elapsed: 0.,
             files: 0,
@@ -533,6 +536,7 @@ struct Atlas {
     picking: bool,
     drives: Vec<Drive>,
     list: Option<Listing>,
+    search: search::Search,
     action: Option<ItemDialog>,
     notice: Option<(&'static str, Instant)>,
     motion: bool,
@@ -550,6 +554,7 @@ impl Atlas {
             picking: true,
             drives: drives(),
             list: None,
+            search: search::Search::default(),
             action: None,
             notice: None,
             motion,
@@ -591,6 +596,7 @@ impl Atlas {
         }
         self.job = Some(next);
         self.list = None;
+        self.search.close();
         self.picking = false;
         ctx.request_repaint();
     }
@@ -664,6 +670,7 @@ impl Atlas {
         let shortcut =
             self.action.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F));
         if shortcut {
+            self.search.close();
             if let Some(panel) = self.list.as_mut() {
                 panel.focus = true;
             } else {
@@ -703,7 +710,7 @@ impl Atlas {
             .layout_no_wrap(name.to_owned(), text, c.ink)
             .size()
             .x
-            .min(w - 535.);
+            .min(w - 578.);
         let title = rect(128., 8., width + 1., 36.);
         fit(&p, title, name, 15., true, c.ink, false);
         let sz = label(
@@ -736,6 +743,7 @@ impl Atlas {
         ) {
             self.picking = true;
             j.details = false;
+            self.search.close();
             self.list = None;
             self.drives = drives();
         }
@@ -762,6 +770,17 @@ impl Atlas {
         ) {
             select = true;
         }
+        if self.action.is_none()
+            && tool(
+                ui,
+                rect(right - 213., 9., 38., 36.),
+                "search",
+                tr("Global search · Ctrl+K", "Busca global · Ctrl+K"),
+            )
+        {
+            self.search.open();
+            ctx.request_repaint();
+        }
         p.line_segment(
             [pos2(right - 85., 17.), pos2(right - 85., 37.)],
             Stroke::new(1.0_f32, c.line),
@@ -769,7 +788,14 @@ impl Atlas {
         let r = rect(8., 55., w - 16., h - 91.);
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
-            j.map.draw(ui, r, j.bytes, active, self.motion);
+            j.map.draw(
+                ui,
+                r,
+                j.bytes,
+                active,
+                self.motion,
+                self.search.open.then_some(&self.search),
+            );
         });
         border(&p, r, 0, c.line);
         let y = h - 18.;
@@ -931,6 +957,7 @@ impl Atlas {
             );
         }
         if select {
+            self.search.close();
             j.details = false;
             self.list = Some(Listing {
                 dir: ROOT,
@@ -940,6 +967,10 @@ impl Atlas {
         }
         if let Some(action) = j.map.hit.take() {
             match action {
+                Action::Pick(d, slot, modifiers) => {
+                    self.search.pick_map((d, slot), modifiers);
+                    ctx.request_repaint();
+                }
                 Action::Menu(d, slot) => {
                     let t = j.data.read().unwrap();
                     if let Some(n) = t.branches.get(d).and_then(|b| b.nodes.get(slot)) {
@@ -985,10 +1016,24 @@ impl Atlas {
         let c = colors(ctx.style().visuals.dark_mode);
         let mut start = None;
         let mut previous = None;
+        if self.action.is_none() && !self.picking && self.job.is_some() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
+                self.search.open();
+            }
+            if self.search.open && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.search.close();
+            }
+        }
         let escape =
             self.action.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         if let Some(j) = &mut self.job {
             j.update(ctx);
+            self.search.update(
+                ctx,
+                &j.data,
+                j.reference,
+                (j.dirs, j.worker.is_some() && !j.stats.cancel.load(Relaxed)),
+            );
         }
         if self.action.is_none() {
             if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
@@ -1002,11 +1047,21 @@ impl Atlas {
             .frame(Frame::NONE.fill(c.paper))
             .show(ctx, |ui| self.workspace(ui, ctx, &mut start));
         if let Some(j) = &mut self.job {
-            if j.details && !self.picking {
+            if j.details && !self.picking && !self.search.open {
                 j.details_window(ctx);
             }
         }
-        if let (Some(ls), Some(job)) = (&mut self.list, &mut self.job) {
+        if self.search.open && !self.picking {
+            if let Some(j) = &self.job {
+                self.search.show(
+                    ctx,
+                    &j.data,
+                    &j.drive.path,
+                    j.reference,
+                    j.worker.is_some() || j.stats.cancel.load(Relaxed),
+                );
+            }
+        } else if let (Some(ls), Some(job)) = (&mut self.list, &mut self.job) {
             if !ls.show(ctx, job, &mut self.action) {
                 self.list = None;
             }
@@ -1120,6 +1175,7 @@ mod tests {
                 size,
                 files: 1,
                 dir: 0,
+                ..Node::default()
             });
         }
         let mut map = Map::default();
@@ -1136,6 +1192,7 @@ mod tests {
             data: Arc::new(Shared::new(t)),
             worker: Some(rx),
             start: Instant::now(),
+            reference: search::reference_time(),
             last: Instant::now(),
             elapsed: 0.,
             files: 2,
@@ -1175,7 +1232,23 @@ mod tests {
         draw(&mut a, vec![]);
         a.list.as_mut().unwrap().query = "BET".to_string();
         draw(&mut a, vec![]);
-        assert_eq!(a.list.unwrap().order, vec![1]);
+        assert_eq!(a.list.as_ref().unwrap().order, vec![1]);
+        a.job.as_mut().unwrap().map.zoom = 2.;
+        a.job.as_mut().unwrap().map.open.insert(2, true);
+        let key = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        draw(&mut a, vec![key(Key::K, Modifiers::CTRL)]);
+        assert!(a.search.open);
+        draw(&mut a, vec![key(Key::Escape, Modifiers::NONE)]);
+        assert!(!a.search.open);
+        assert_eq!(a.job.as_ref().unwrap().map.zoom, 2.);
+        assert_eq!(a.job.as_ref().unwrap().map.open.get(&2), Some(&true));
+        assert_eq!(a.list.as_ref().unwrap().query, "BET");
     }
     #[test]
     fn startup_requires_choice() {

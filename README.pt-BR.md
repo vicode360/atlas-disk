@@ -1,4 +1,4 @@
-# Atlas 0.5.1 para Windows x64
+# Atlas 0.6.0 para Windows x64
 
 [Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
 
@@ -55,6 +55,14 @@ https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_b
 
 
 Os testes padrão simulam a etapa final. Os dois testes de remoção real rodam na integração contínua em máquinas virtuais descartáveis com Windows e NTFS. Eles enviam à Lixeira e excluem permanentemente apenas os próprios dados de teste e conferem um arquivo externo de controle. Consulte o resultado do teste do Windows.
+
+## Busca global e seleção
+
+Pressione **Ctrl+K** para buscar na análise aberta. A lista inclui os arquivos agrupados em “Outros itens” e entradas com zero bytes alocados. Os blocos correspondentes e as pastas ancestrais ficam no lugar; os demais escurecem. **Esc** volta ao mesmo enquadramento e à mesma lista. **Ctrl+F** continua filtrando uma pasta.
+
+Combine termos: `*.mp4 >5GB`, `ext:pdf`, `"notas do projeto"` ou `age:<30d`. O tamanho compara bytes alocados; `GB` é decimal e `GiB`, binário. A idade usa a última modificação e a data de início mostrada na sintaxe da busca. `age:1y` significa pelo menos 365 dias.
+
+Use Ctrl para alternar itens, Shift para selecionar um intervalo, ou setas e Espaço nos resultados. A seleção serve para conferir e copiar caminhos, não para excluir. O total da pasta inclui os descendentes analisados e só conta uma vez a alocação de um arquivo com hard links e identidade conhecida.
 
 ## Validação local da versão 0.3
 

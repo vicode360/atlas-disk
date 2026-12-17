@@ -40,12 +40,16 @@ struct Raw {
     name: Box<str>,
     size: u64,
     id: i64,
+    modified: i64,
     branch: usize,
 }
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Node {
     pub name: Box<str>,
     pub size: u64,
+    // Keep the actual allocation even when a hard link earns no map area.
+    pub allocated: u64,
+    pub modified: i64,
     pub files: u64,
     pub dir: usize,
     pub identity: u64,
@@ -127,6 +131,7 @@ fn list(
                         name: name.into(),
                         size: r.AllocationSize.max(0) as u64,
                         id: r.FileId,
+                        modified: r.LastWriteTime,
                         branch: usize::from(dir),
                     });
                 } else {
@@ -208,6 +213,8 @@ impl Tree {
                     identity: row.id as u64,
                     dir: d,
                     size: 0,
+                    allocated: 0,
+                    modified: row.modified,
                     files: 0,
                 });
             } else {
@@ -223,6 +230,8 @@ impl Tree {
                     identity: row.id as u64,
                     dir: 0,
                     size,
+                    allocated: row.size,
+                    modified: row.modified,
                     files: 1,
                 });
             }
@@ -313,6 +322,7 @@ mod verify {
             name: name.into(),
             branch: if dir { id as usize } else { 0 },
             id,
+            modified: 0,
             size,
         };
         t.merge(
