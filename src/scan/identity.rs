@@ -23,7 +23,12 @@ pub struct Key {
 
 impl Key {
     pub fn read(file: &File) -> io::Result<Self> {
-        let a = file.metadata()?.file_attributes();
+        Self::with_metadata(file).map(|(key, _)| key)
+    }
+
+    pub(super) fn with_metadata(file: &File) -> io::Result<(Self, std::fs::Metadata)> {
+        let metadata = file.metadata()?;
+        let a = metadata.file_attributes();
         if a & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -47,11 +52,14 @@ impl Key {
         if id == 0 || info.VolumeSerialNumber == 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(Self {
-            volume: info.VolumeSerialNumber,
-            id,
-            directory: a & FILE_ATTRIBUTE_DIRECTORY != 0,
-        })
+        Ok((
+            Self {
+                volume: info.VolumeSerialNumber,
+                id,
+                directory: a & FILE_ATTRIBUTE_DIRECTORY != 0,
+            },
+            metadata,
+        ))
     }
 }
 

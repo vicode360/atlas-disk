@@ -17,8 +17,14 @@ use std::{
 use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
 
 pub const ROOT: usize = 1;
+// IDs come from NTFS. Keep the index keyed and fast for large volumes.
+type IdSet = HashSet<i64, ahash::RandomState>;
+type Location = (usize, usize);
+type LinkIndex = std::collections::HashMap<u64, Vec<Location>>;
+
 #[derive(Default)]
 pub struct Stats {
+    pub first_bytes_us: AtomicUsize,
     pub errors: AtomicUsize,
     pub issues: std::sync::Mutex<Vec<(std::path::PathBuf, String)>>,
     pub skipped: AtomicUsize,
@@ -74,7 +80,7 @@ pub struct Tree {
     pub size: u64,
     pub files: u64,
     pub dirs: usize,
-    pub(crate) links: HashSet<u64>,
+    pub(crate) links: LinkIndex,
 }
 pub type Shared = RwLock<Tree>;
 thread_local! {static BUF:RefCell<Vec<u64>>=RefCell::new(vec![0;8192]);}
@@ -202,6 +208,9 @@ fn walk(
     if tx.send((id, nodes, verified)).is_err() {
         return;
     }
+    if dirs.is_empty() {
+        return;
+    }
     dirs.into_par_iter()
         .for_each(|(child, p, key)| walk(&p, child, s, tx, depth + 1, key));
 }
@@ -230,7 +239,7 @@ impl Tree {
                 .nodes
                 .iter()
                 .enumerate()
-                .filter(|(_, n)| n.dir == 0 && self.links.contains(&n.identity))
+                .filter(|(_, n)| n.dir == 0 && self.links.contains_key(&n.identity))
             {
                 let mut current = branch;
                 let mut parts = vec![n.name.as_ref()];
@@ -246,45 +255,59 @@ impl Tree {
                     .push((branch, slot, full));
             }
         }
-        for (id, mut group) in aliases {
+        // Resolve independent file identities concurrently. Attribution and
+        // ancestor totals remain single-writer and deterministic.
+        let resolved: Vec<_> = aliases
+            .into_par_iter()
+            .map(|(id, mut group)| {
+                if stats.cancel.load(Relaxed) {
+                    return (id, group, None);
+                }
+                group.sort_unstable_by(|a, b| a.2.cmp(&b.2));
+                let key = Key {
+                    volume: root_key.volume,
+                    id,
+                    directory: false,
+                };
+                let info = group.iter().find_map(|(_, _, path)| {
+                    use std::os::windows::fs::MetadataExt;
+                    let handle = identity::attributes(path).ok()?;
+                    let (actual, metadata) = Key::with_metadata(&handle).ok()?;
+                    if actual != key || !anchor.matches(path, &handle) {
+                        return None;
+                    }
+                    let mut data = FILE_STANDARD_INFO::default();
+                    // SAFETY: output exactly matches the info class and the handle remains live.
+                    if unsafe {
+                        GetFileInformationByHandleEx(
+                            handle.as_raw_handle(),
+                            FileStandardInfo,
+                            std::ptr::from_mut(&mut data).cast(),
+                            size_of::<FILE_STANDARD_INFO>() as u32,
+                        )
+                    } == 0
+                    {
+                        return None;
+                    }
+                    if data.DeletePending || data.NumberOfLinks < 2 {
+                        return None;
+                    }
+                    let mtime = i64::try_from(metadata.last_write_time()).ok()?;
+                    Some((
+                        data.AllocationSize.max(0) as u64,
+                        data.EndOfFile.max(0) as u64,
+                        mtime,
+                    ))
+                });
+                (id, group, info)
+            })
+            .collect();
+        for (id, group, info) in resolved {
             if stats.cancel.load(Relaxed) {
                 return;
             }
-            group.sort_unstable_by(|a, b| a.2.cmp(&b.2));
-            let key = Key {
-                volume: root_key.volume,
-                id,
-                directory: false,
-            };
-            let info = group.iter().find_map(|(_, _, path)| {
-                use std::os::windows::fs::MetadataExt;
-                let handle = identity::attributes(path).ok()?;
-                if Key::read(&handle).ok()? != key || !anchor.matches(path, &handle) {
-                    return None;
-                }
-                let mut data = FILE_STANDARD_INFO::default();
-                // SAFETY: output exactly matches the info class and the handle remains live.
-                if unsafe {
-                    GetFileInformationByHandleEx(
-                        handle.as_raw_handle(),
-                        FileStandardInfo,
-                        std::ptr::from_mut(&mut data).cast(),
-                        size_of::<FILE_STANDARD_INFO>() as u32,
-                    )
-                } == 0
-                {
-                    return None;
-                }
-                if data.DeletePending || data.NumberOfLinks < 2 {
-                    return None;
-                }
-                let mtime = i64::try_from(handle.metadata().ok()?.last_write_time()).ok()?;
-                Some((
-                    data.AllocationSize.max(0) as u64,
-                    data.EndOfFile.max(0) as u64,
-                    mtime,
-                ))
-            });
+            self.links
+                .insert(id, group.iter().map(|&(b, s, _)| (b, s)).collect());
             let Some((allocated, logical, modified)) = info else {
                 for (branch, _, path) in group {
                     self.branches[branch].fully_enumerated = false;
@@ -316,10 +339,13 @@ impl Tree {
         }
     }
 
-    fn merge(&mut self, (id, rows, verified): Batch, seen: &mut HashSet<i64>) {
+    fn merge(&mut self, (id, rows, verified): Batch, seen: &mut IdSet) {
         let mut bytes = 0;
         let mut count = 0;
         let mut children = Vec::with_capacity(rows.len());
+        if rows.len() > 128 {
+            seen.reserve(rows.len());
+        }
         for row in rows {
             if row.branch != 0 {
                 let d = row.branch;
@@ -342,7 +368,7 @@ impl Tree {
                 let size = if row.id == 0 || seen.insert(row.id) {
                     row.size
                 } else {
-                    self.links.insert(row.id as u64);
+                    self.links.entry(row.id as u64).or_default();
                     0
                 };
                 bytes += size;
@@ -388,6 +414,7 @@ pub fn scan_bound(
     tree: &Shared,
     previous: Option<&Anchor>,
 ) -> bool {
+    let started = Instant::now();
     let (tx, rx) = mpsc::sync_channel(1024);
     let anchor = Anchor::capture(path);
     if previous.is_some() && previous != anchor.as_ref() {
@@ -405,16 +432,18 @@ pub fn scan_bound(
         t.complete = false;
         t.branches.resize_with(2, Branch::default);
     }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .stack_size(16 << 20)
+        .build()
+        .unwrap();
     std::thread::scope(|scope| {
+        let workers = &pool;
         scope.spawn(move || {
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .stack_size(16 << 20)
-                .build()
-                .unwrap()
-                .install(|| walk(path, ROOT, s, &tx, 0, expected));
+            workers.install(|| walk(path, ROOT, s, &tx, 0, expected));
         });
-        let mut seen = HashSet::new();
+        let mut seen = IdSet::default();
+        let mut first = true;
         while let Ok(batch) = rx.recv() {
             if s.cancel.load(Relaxed) {
                 break;
@@ -428,12 +457,18 @@ pub fn scan_bound(
                     break;
                 }
             }
+            if first && out.size > 0 {
+                s.first_bytes_us
+                    .store(started.elapsed().as_micros().max(1) as usize, Relaxed);
+                first = false;
+            }
         }
         drop(rx);
     });
     let mut tree = tree.write().unwrap();
-    if !s.cancel.load(Relaxed) {
-        tree.settle_links(path, s);
+    if !s.cancel.load(Relaxed) && !tree.links.is_empty() {
+        let t: &mut Tree = &mut tree;
+        pool.install(|| t.settle_links(path, s));
     }
     tree.complete = !s.cancel.load(Relaxed);
     true
@@ -490,7 +525,7 @@ pub fn reconcile(
         old: &'a Tree,
         fresh: &'a mut Tree,
         dirty: HashSet<usize>,
-        allocated: HashSet<i64>,
+        allocated: IdSet,
         sightings: std::collections::HashMap<i64, bool>,
         next: usize,
         volume: u64,
@@ -593,7 +628,7 @@ pub fn reconcile(
         old,
         fresh: &mut fresh,
         dirty,
-        allocated: HashSet::new(),
+        allocated: IdSet::default(),
         sightings: std::collections::HashMap::new(),
         next: ROOT + 1,
         volume: key.volume,
@@ -618,7 +653,7 @@ mod verify {
     fn live_parent_totals_and_links() {
         let mut t = Tree::default();
         t.branches.resize_with(2, Branch::default);
-        let mut ids = HashSet::new();
+        let mut ids = IdSet::default();
         let entry = |name: &str, dir: bool, id, size| Raw {
             name: name.into(),
             branch: if dir { id as usize } else { 0 },
