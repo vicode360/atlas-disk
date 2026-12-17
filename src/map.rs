@@ -16,6 +16,7 @@ pub fn path_of(t: &Tree, base: &Path, mut d: usize) -> PathBuf {
     out
 }
 pub enum Action {
+    Menu(usize, usize),
     List(usize),
     File(usize, usize),
     Toggle(usize, bool),
@@ -521,7 +522,7 @@ impl Scene<'_> {
                     self.hit = Some(if t.slot == usize::MAX {
                         Action::List(d)
                     } else if response.secondary_clicked() {
-                        Action::List(if n.dir > 0 { n.dir } else { d })
+                        Action::Menu(d, t.slot)
                     } else if n.dir > 0 {
                         Action::Toggle(n.dir, !target)
                     } else {

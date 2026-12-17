@@ -1,6 +1,9 @@
 #![windows_subsystem = "windows"]
+mod file_ui;
 mod map;
 mod removal;
+use file_ui::{FileDialog as ItemDialog, Next};
+use removal::Target;
 mod scan;
 mod ui;
 use crate::{
@@ -266,7 +269,7 @@ struct Listing {
     focus: bool,
 }
 impl Listing {
-    fn show(&mut self, ctx: &Context, job: &mut Job) -> bool {
+    fn show(&mut self, ctx: &Context, job: &mut Job, menu: &mut Option<ItemDialog>) -> bool {
         let c = colors(ctx.style().visuals.dark_mode);
         let mut showing = true;
         let mut dest = None;
@@ -392,6 +395,10 @@ impl Listing {
                             if rs.hovered() || rs.has_focus() {
                                 ui.painter().rect_filled(r, 4., c.hover);
                             }
+                            if rs.secondary_clicked() {
+                                *menu =
+                                    Some(ItemDialog::menu(Target::from_entry(path, n), n.dir, ctx));
+                            }
                             if rs.clicked() {
                                 if n.dir > 0 {
                                     dest = Some(n.dir);
@@ -450,6 +457,8 @@ struct Atlas {
     picking: bool,
     drives: Vec<Drive>,
     list: Option<Listing>,
+    action: Option<ItemDialog>,
+    notice: Option<(&'static str, Instant)>,
     motion: bool,
 }
 impl Atlas {
@@ -464,6 +473,8 @@ impl Atlas {
             picking: true,
             drives: drives(),
             list: None,
+            action: None,
+            notice: None,
             motion,
         }
     }
@@ -552,7 +563,8 @@ impl Atlas {
             return;
         }
         let Some(j) = &mut self.job else { return };
-        let shortcut = ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F));
+        let shortcut =
+            self.action.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F));
         if shortcut {
             if let Some(panel) = self.list.as_mut() {
                 panel.focus = true;
@@ -838,7 +850,7 @@ impl Atlas {
         } else if compact {
             "Clique para expandir ou recolher".into()
         } else {
-            "Clique para expandir ou recolher     /     Role para ampliar     /     Botão direito para listar".into()
+            "Clique para expandir ou recolher     /     Role para ampliar     /     Botão direito para opções".into()
         };
         if let Some((d, slot)) = j.map.hover {
             if let Ok(t) = j.data.try_read() {
@@ -949,6 +961,14 @@ impl Atlas {
         }
         if let Some(action) = j.map.hit.take() {
             match action {
+                Action::Menu(d, slot) => {
+                    let t = j.data.read().unwrap();
+                    if let Some(n) = t.branches.get(d).and_then(|b| b.nodes.get(slot)) {
+                        let parent = path_of(&t, &j.drive.path, d);
+                        self.action =
+                            Some(ItemDialog::menu(Target::from_entry(&parent, n), n.dir, ctx));
+                    }
+                }
                 Action::List(d) => {
                     j.details = false;
                     self.list = Some(Listing {
@@ -982,13 +1002,17 @@ impl Atlas {
     fn render(&mut self, ctx: &Context) {
         let c = colors(ctx.style().visuals.dark_mode);
         let mut start = None;
-
+        let escape =
+            self.action.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         if let Some(j) = &mut self.job {
             j.update(ctx);
         }
-        if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
-            if p.is_dir() {
-                start = Some(self.folder(p))
+        if self.action.is_none() {
+            if let Some(p) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+            {
+                if p.is_dir() {
+                    start = Some(self.folder(p))
+                }
             }
         }
         CentralPanel::default()
@@ -1000,9 +1024,38 @@ impl Atlas {
             }
         }
         if let (Some(ls), Some(job)) = (&mut self.list, &mut self.job) {
-            if !ls.show(ctx, job) {
+            if !ls.show(ctx, job, &mut self.action) {
                 self.list = None;
             }
+        }
+        if let Some(action) = &mut self.action {
+            start = None;
+            let next = if escape && !matches!(action, ItemDialog::Working(..)) {
+                Next::Close
+            } else {
+                action.show(ctx)
+            };
+            if !matches!(next, Next::Keep) {
+                self.action = None;
+                ctx.request_repaint();
+            }
+            match next {
+                Next::List(dir) => {
+                    self.list = Some(Listing {
+                        dir,
+                        ..Default::default()
+                    });
+                }
+                Next::Refresh(msg) => {
+                    self.notice = Some((msg, Instant::now()));
+                    start = self.job.as_ref().map(|j| j.drive.clone());
+                }
+                Next::Replace(d) => self.action = Some(d),
+                Next::Close | Next::Keep => {}
+            }
+        }
+        if let Some((msg, when)) = self.notice {
+            file_ui::notice(ctx, msg, when);
         }
         if let Some(d) = start {
             self.start(d, ctx);

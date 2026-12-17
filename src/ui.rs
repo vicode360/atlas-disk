@@ -243,6 +243,28 @@ pub fn icon(p: &Painter, r: Rect, name: &str, c: Color32) {
                 p.rect_filled(Rect::from_min_max(a(x, y), a(x + w, y + h)), 2., col);
             }
         }
+        "copy" => {
+            p.rect_stroke(
+                Rect::from_min_max(a(8., 8.), a(21., 21.)),
+                2.,
+                l,
+                StrokeKind::Middle,
+            );
+            path(&[(5., 16.), (3., 16.), (3., 3.), (16., 3.), (16., 5.)]);
+        }
+        "trash" | "erase" => {
+            path(&[(3., 6.), (21., 6.)]);
+            path(&[(9., 6.), (9., 3.), (15., 3.), (15., 6.)]);
+            path(&[(5., 6.), (6., 21.), (18., 21.), (19., 6.)]);
+            if name == "erase" {
+                path(&[(9., 10.), (15., 17.)]);
+                path(&[(15., 10.), (9., 17.)]);
+            } else {
+                for x in [10., 14.] {
+                    path(&[(x, 10.), (x, 17.)]);
+                }
+            }
+        }
         "drive" => {
             path(&[(2., 14.), (5., 5.), (19., 5.), (22., 14.)]);
             p.rect_stroke(

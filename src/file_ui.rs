@@ -1,0 +1,325 @@
+use crate::{
+    removal::{Mode, Target},
+    reveal,
+    ui::*,
+};
+use eframe::egui::*;
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+pub enum FileDialog {
+    Menu { item: Target, dir: usize, at: Pos2 },
+    Confirm(Target, Mode),
+    Working(mpsc::Receiver<Result<(), String>>, Target, Mode),
+    Error(Target, Mode, String),
+}
+pub enum Next {
+    Keep,
+    Close,
+    Replace(FileDialog),
+    List(usize),
+    Refresh(&'static str),
+}
+fn row(ui: &mut Ui, label: &str, glyph: &str, danger: bool) -> bool {
+    let c = colors(ui.visuals().dark_mode);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::click());
+    let selected = resp.hovered() || resp.has_focus();
+    let fg = if danger { c.danger } else { c.ink };
+    if selected {
+        ui.painter().rect_filled(
+            r,
+            5.,
+            if danger {
+                if c.dark {
+                    rgb(71, 36, 48)
+                } else {
+                    rgb(254, 227, 228)
+                }
+            } else {
+                c.hover
+            },
+        );
+    }
+    icon(
+        ui.painter(),
+        Rect::from_center_size(r.left_center() + vec2(17., 0.), Vec2::splat(17.)),
+        glyph,
+        if danger { fg } else { c.sub },
+    );
+    label_text(ui.painter(), r.left_center() + vec2(36., -1.), label, fg);
+    resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+fn label_text(p: &Painter, at: Pos2, title: &str, col: Color32) {
+    label(p, at, Align2::LEFT_CENTER, title, 14., true, col);
+}
+fn button_for(ui: &mut Ui, title: &str, danger: bool) -> bool {
+    let c = colors(ui.visuals().dark_mode);
+    let fill = if danger { rgb(182, 44, 61) } else { c.accent };
+    ui.add(
+        Button::new(RichText::new(title).color(WHITE).font(font(14., true)))
+            .min_size(vec2(122., 36.))
+            .fill(fill)
+            .corner_radius(6.),
+    )
+    .on_hover_cursor(CursorIcon::PointingHand)
+    .clicked()
+}
+fn path_card(ui: &mut Ui, t: &Target) {
+    let c = colors(ui.visuals().dark_mode);
+    Frame::NONE
+        .fill(c.paper)
+        .corner_radius(7.)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let full = t.path.display().to_string();
+            ScrollArea::vertical().max_height(94.).show(ui, |ui| {
+                ui.add(
+                    Label::new(RichText::new(&full).font(font(15., true)).color(c.ink))
+                        .wrap()
+                        .selectable(true),
+                );
+            });
+            ui.add_space(4.);
+            let kind = if t.is_dir {
+                format!("Pasta   ·   {} arquivos encontrados", group(t.count))
+            } else {
+                "Arquivo".into()
+            };
+            ui.label(RichText::new(format!("{kind}   ·   {} no mapa", size(t.size))).color(c.sub));
+        });
+}
+impl FileDialog {
+    pub fn menu(item: Target, dir: usize, ctx: &Context) -> Self {
+        Self::Menu {
+            item,
+            dir,
+            at: ctx
+                .pointer_interact_pos()
+                .unwrap_or_else(|| ctx.screen_rect().center()),
+        }
+    }
+    fn begin(t: Target, mode: Mode) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let item = t.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(item.apply(mode));
+        });
+        Self::Working(rx, t, mode)
+    }
+    pub fn show(&mut self, ctx: &Context) -> Next {
+        let c = colors(ctx.style().visuals.dark_mode);
+        match self {
+            Self::Menu { item, dir, at } => {
+                let id = Id::new("context_actions");
+                let p = at.clamp(
+                    ctx.screen_rect().min + vec2(6., 6.),
+                    ctx.screen_rect().max - vec2(297., if *dir > 0 { 272. } else { 234. }),
+                );
+                let area = Area::new(id)
+                    .fixed_pos(p)
+                    .order(Order::Foreground)
+                    .sense(Sense::hover())
+                    .interactable(true);
+                let mut next = Next::Keep;
+                let response = Modal::new(id)
+                    .area(area)
+                    .backdrop_color(Color32::TRANSPARENT)
+                    .frame(
+                        Frame::popup(&ctx.style())
+                            .inner_margin(7)
+                            .fill(c.panel)
+                            .stroke(Stroke::new(1.0_f32, c.line))
+                            .corner_radius(10.),
+                    )
+                    .show(ctx, |ui| {
+                        ui.set_width(270.);
+                        ui.spacing_mut().item_spacing.y = 2.;
+                        let (header, _) = ui.allocate_exact_size(vec2(270., 49.), Sense::hover());
+                        let title = item.path.file_name().unwrap_or_default().to_string_lossy();
+                        fit(
+                            ui.painter(),
+                            rect(header.left() + 9., header.top() + 1., 252., 23.),
+                            &title,
+                            15.,
+                            true,
+                            c.ink,
+                            false,
+                        );
+                        label(
+                            ui.painter(),
+                            header.left_bottom() + vec2(9., -4.),
+                            Align2::LEFT_BOTTOM,
+                            format!(
+                                "{}   ·   {}",
+                                if item.is_dir { "Pasta" } else { "Arquivo" },
+                                size(item.size)
+                            ),
+                            13.,
+                            false,
+                            c.sub,
+                        );
+                        ui.separator();
+                        if *dir > 0 && row(ui, "Ver conteúdo", "list", false) {
+                            next = Next::List(*dir);
+                        }
+                        if row(
+                            ui,
+                            if item.is_dir {
+                                "Abrir no Explorador"
+                            } else {
+                                "Localizar no Explorador"
+                            },
+                            "folder",
+                            false,
+                        ) {
+                            reveal(&item.path, !item.is_dir);
+                            next = Next::Close;
+                        }
+                        if row(ui, "Copiar caminho", "copy", false) {
+                            ctx.copy_text(item.path.display().to_string());
+                            next = Next::Close;
+                        }
+                        ui.separator();
+                        if row(ui, "Mover para a Lixeira", "trash", false) {
+                            next = Next::Replace(Self::Confirm(item.clone(), Mode::Trash));
+                        }
+                        if row(ui, "Excluir permanentemente", "erase", true) {
+                            next = Next::Replace(Self::Confirm(item.clone(), Mode::Erase));
+                        }
+                    });
+                if response.should_close() {
+                    Next::Close
+                } else {
+                    next
+                }
+            }
+            Self::Confirm(t, mode) => {
+                let erase = *mode == Mode::Erase;
+                let mut cancel = false;
+                let mut confirmed = false;
+                let r=Modal::new(Id::new(("confirm_file",erase)))
+                    .frame(Frame::popup(&ctx.style()).inner_margin(22).corner_radius(12.))
+                    .show(ctx,|ui|{
+                        ui.set_width(465.);
+                        let title=if erase{"Excluir permanentemente?"}else{"Mover para a Lixeira?"};
+                        ui.label(RichText::new(title).font(font(22.,true)).color(if erase{c.danger}else{c.ink}));
+                        ui.add_space(11.);
+                        path_card(ui,t);
+                        ui.add_space(11.);
+                        if t.is_dir{
+                           ui.label("A ação inclui todo o conteúdo atual da pasta, inclusive itens que o Atlas não conseguiu ler.");
+                           ui.add_space(6.);
+                        }
+                        let warning=if erase{
+                           "O item não passará pela Lixeira. Essa ação não pode ser desfeita."
+                        }else{
+                           "Você poderá restaurar o item pela Lixeira do Windows. O espaço só será liberado quando ele for excluído de lá."
+                        };
+                        ui.label(warning);
+                        ui.add_space(17.);
+                        ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                           let action=if erase{"Excluir permanentemente"}else{"Mover para a Lixeira"};
+                           confirmed=button_for(ui,action,erase);
+                           cancel=ui.add_sized([95.,36.],Button::new("Cancelar")).clicked();
+                        });
+                    });
+                if cancel || r.should_close() {
+                    Next::Close
+                } else if confirmed {
+                    Next::Replace(Self::begin(t.clone(), *mode))
+                } else {
+                    Next::Keep
+                }
+            }
+            Self::Working(rx, t, mode) => match rx.try_recv() {
+                Ok(Ok(())) => Next::Refresh(if *mode == Mode::Trash {
+                    "Item enviado à Lixeira"
+                } else {
+                    "Item excluído permanentemente"
+                }),
+                Ok(Err(msg)) => Next::Replace(Self::Error(t.clone(), *mode, msg)),
+                Err(mpsc::TryRecvError::Disconnected) => Next::Replace(Self::Error(
+                    t.clone(),
+                    *mode,
+                    "A operação foi interrompida.".into(),
+                )),
+                Err(mpsc::TryRecvError::Empty) => {
+                    Modal::new(Id::new("working")).show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(if *mode == Mode::Trash {
+                                "Movendo para a Lixeira…"
+                            } else {
+                                "Excluindo permanentemente…"
+                            });
+                        });
+                    });
+                    ctx.request_repaint_after(Duration::from_millis(60));
+                    Next::Keep
+                }
+            },
+            Self::Error(t, mode, why) => {
+                let mut next = Next::Keep;
+                let r = Modal::new(Id::new("operation_error"))
+                    .frame(Frame::popup(&ctx.style()).inner_margin(20))
+                    .show(ctx, |ui| {
+                        ui.set_width(464.);
+                        ui.heading(if *mode == Mode::Trash {
+                            "Não foi possível confirmar a reciclagem"
+                        } else {
+                            "Não foi possível concluir a exclusão"
+                        });
+                        ui.add_space(9.);
+                        path_card(ui, t);
+                        ui.add_space(9.);
+                        ui.label(why.as_str());
+                        ui.label(
+                            RichText::new("Atualize o mapa para conferir o estado atual do item.")
+                                .color(c.sub),
+                        );
+                        ui.add_space(14.);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Fechar").clicked() {
+                                next = Next::Close;
+                            }
+                            if ui.button("Atualizar mapa").clicked() {
+                                next = Next::Refresh("Atualizando o mapa…");
+                            }
+                        });
+                    });
+                if r.should_close() {
+                    Next::Close
+                } else {
+                    next
+                }
+            }
+        }
+    }
+}
+pub fn notice(ctx: &Context, msg: &str, t: Instant) {
+    if t.elapsed() >= Duration::from_secs(4) {
+        return;
+    }
+    let c = colors(ctx.style().visuals.dark_mode);
+    Area::new(Id::new("file_notice"))
+        .anchor(Align2::CENTER_BOTTOM, vec2(0., -56.))
+        .order(Order::Foreground)
+        .interactable(false)
+        .show(ctx, |ui| {
+            Frame::popup(ui.style())
+                .fill(c.panel)
+                .inner_margin(Margin::symmetric(15, 9))
+                .corner_radius(8.)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (icon_r, _) = ui.allocate_exact_size(Vec2::splat(18.), Sense::hover());
+                        icon(ui.painter(), icon_r, "check", c.blue);
+                        ui.label(RichText::new(msg).font(font(15., true)));
+                    });
+                });
+        });
+    ctx.request_repaint_after(Duration::from_secs(4).saturating_sub(t.elapsed()));
+}
