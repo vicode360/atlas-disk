@@ -26,6 +26,7 @@ pub enum Mode {
 pub struct Progress {
     pub checked: std::sync::atomic::AtomicUsize,
     pub deleted: std::sync::atomic::AtomicUsize,
+    pub can_retry: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Default)]
@@ -314,12 +315,16 @@ impl Target {
         mode: Mode,
         commit: impl Fn(Pin, &Anchor) -> Result<(), String> + Sync,
     ) -> Result<(), String> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.progress.can_retry.store(false, Relaxed);
         let mut journal = fastdelete::Journal::new(self.progress.clone());
         let result = self.checked(mode, &mut journal, &commit);
         let removed = journal.count();
         if removed > 0 {
             let mut tree = self.tree.write().map_err(|_| changed())?;
             journal.patch(&mut tree, self).ok_or_else(changed)?;
+        } else if result.is_err() && mode == Mode::Erase {
+            self.progress.can_retry.store(true, Relaxed);
         }
         result.map_err(|e| partial(removed, e))
     }

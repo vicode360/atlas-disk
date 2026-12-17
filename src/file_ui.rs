@@ -111,6 +111,9 @@ impl FileDialog {
         }
     }
     fn begin(t: Target, mode: Mode) -> Self {
+        t.progress
+            .can_retry
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         let item = t.clone();
         let portuguese = pt();
@@ -357,8 +360,24 @@ impl FileDialog {
                         ui.label(why.as_str());
                         ui.add_space(14.);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button(tr("Close", "Fechar")).clicked() {
+                            let retry = allow_removal
+                                && *mode == Mode::Erase
+                                && t.progress
+                                    .can_retry
+                                    .load(std::sync::atomic::Ordering::Relaxed);
+                            let close = if retry {
+                                tr("Cancel", "Cancelar")
+                            } else {
+                                tr("Close", "Fechar")
+                            };
+                            if ui.add_sized([105., 34.], Button::new(close)).clicked() {
                                 next = Next::Review;
+                            } else if retry
+                                && button_for(ui, tr("Try again", "Tentar novamente"), false)
+                            {
+                                // Retry the exact confirmed target, with all identity and
+                                // open-file checks. Never reselect by path.
+                                next = Next::Replace(Self::begin(t.clone(), *mode));
                             }
                         });
                     });

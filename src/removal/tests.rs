@@ -478,6 +478,10 @@ fn an_open_game_file_blocks_every_commit_then_retry_succeeds() {
         fail.contains("in use") && fail.contains("map-25.pak"),
         "{fail}"
     );
+    assert!(selected
+        .progress
+        .can_retry
+        .load(std::sync::atomic::Ordering::Relaxed));
     assert_eq!(selected.tree.read().unwrap().files, 81);
     drop(file);
     let mut visits = 0;
@@ -488,6 +492,10 @@ fn an_open_game_file_blocks_every_commit_then_retry_succeeds() {
             Ok(())
         })
         .unwrap();
+    assert!(!selected
+        .progress
+        .can_retry
+        .load(std::sync::atomic::Ordering::Relaxed));
     assert_eq!(visits, 84);
     assert_eq!(selected.tree.read().unwrap().files, 0);
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 81);
@@ -514,6 +522,10 @@ fn confirmed_partial_work_only_patches_finished_entries() {
         Ok(())
     });
     assert!(result.unwrap_err().contains("3. synthetic interruption"));
+    assert!(!target
+        .progress
+        .can_retry
+        .load(std::sync::atomic::Ordering::Relaxed));
     let t = target.tree.read().unwrap();
     assert_eq!((t.files, t.dirs, t.size), (0, 3, 0));
     assert_eq!(t.branches[t.branches[ROOT].nodes[0].dir].nodes.len(), 1);
