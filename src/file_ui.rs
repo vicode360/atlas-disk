@@ -199,7 +199,7 @@ impl FileDialog {
                         ui.separator();
                         if row(
                             ui,
-                            tr("Recycle Bin unavailable", "Lixeira indisponível"),
+                            tr("Move to Recycle Bin", "Mover para a Lixeira"),
                             "trash",
                             false,
                         ) {
@@ -221,50 +221,32 @@ impl FileDialog {
                 }
             }
             Self::Confirm(t, mode) => {
-                if *mode == Mode::Trash {
-                    let mut close = false;
-                    let response = Modal::new(Id::new("recycle_unavailable"))
-                        .frame(
-                            Frame::popup(&ctx.style())
-                                .inner_margin(22)
-                                .corner_radius(12.),
-                        )
-                        .show(ctx, |ui| {
-                            ui.set_width(465.);
-                            ui.heading(tr("Recycle Bin unavailable", "Lixeira indisponível"));
-                            ui.add_space(11.);
-                            path_card(ui, t);
-                            ui.add_space(11.);
-                            ui.label(crate::removal::recycle::unavailable());
-                            ui.add_space(12.);
-                            close = ui.button(tr("Close", "Fechar")).clicked();
-                        });
-                    return if close || response.should_close() {
-                        Next::Close
-                    } else {
-                        Next::Keep
-                    };
-                }
+                let erase = *mode == Mode::Erase;
                 let mut cancel = false;
                 let mut confirmed = false;
-                let r=Modal::new(Id::new("confirm_erase"))
+                let r=Modal::new(Id::new(("confirm_file",erase)))
                     .frame(Frame::popup(&ctx.style()).inner_margin(22).corner_radius(12.))
                     .show(ctx,|ui|{
                         ui.set_width(465.);
-                        let title=tr("Delete permanently?","Excluir permanentemente?");
-                        ui.label(RichText::new(title).font(font(22.,true)).color(c.danger));
+                        let title=if erase{tr("Delete permanently?","Excluir permanentemente?")}else{tr("Move to Recycle Bin?","Mover para a Lixeira?")};
+                        ui.label(RichText::new(title).font(font(22.,true)).color(if erase{c.danger}else{c.ink}));
                         ui.add_space(11.);
                         path_card(ui,t);
                         ui.add_space(11.);
                         if t.is_dir{
-                           ui.label(tr("Includes the scanned contents. Added, missing or replaced entries stop deletion.","Inclui o conteúdo analisado. Entradas novas, ausentes ou substituídas interrompem a exclusão."));
+                           ui.label(tr("Includes the contents of this folder. Close apps that may change them.","Inclui o conteúdo da pasta. Feche apps que possam alterá-lo."));
                            ui.add_space(6.);
                         }
-                        ui.label(tr("This skips the Recycle Bin and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita."));
+                        let warning=if erase{
+                           tr("This skips the Recycle Bin and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita.")
+                        }else{
+                           tr("You can restore this item from the Recycle Bin. It will still use disk space until removed from the bin.","Você poderá restaurar o item pela Lixeira do Windows. O espaço só será liberado quando ele for excluído de lá.")
+                        };
+                        ui.label(warning);
                         ui.add_space(17.);
                         ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                           let action=tr("Delete permanently","Excluir permanentemente");
-                           confirmed=button_for(ui,action,true);
+                           let action=if erase{tr("Delete permanently","Excluir permanentemente")}else{tr("Move to Recycle Bin","Mover para a Lixeira")};
+                           confirmed=button_for(ui,action,erase);
                            cancel=ui.add_sized([95.,36.],Button::new(tr("Cancel","Cancelar"))).clicked();
                         });
                     });

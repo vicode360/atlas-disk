@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
 };
 use windows_sys::Win32::Storage::FileSystem::*;
-pub mod recycle;
+mod recycle;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
@@ -30,6 +30,13 @@ pub struct Target {
     // Keep the actual scan behind this menu, not the current path or a later
     // scan. A menu selection never initiates an I/O operation on the UI thread.
     pub tree: Arc<Shared>,
+}
+
+pub fn recycle_blocked() -> &'static str {
+    tr(
+        "Recycling was blocked. Atlas will not retry with permanent deletion.",
+        "Envio à Lixeira bloqueado. O Atlas não tentará excluir permanentemente.",
+    )
 }
 
 fn changed() -> String {
@@ -239,6 +246,8 @@ fn walk(
     Ok(())
 }
 
+type Recycle = fn(Pin, &Anchor) -> Result<(), String>;
+
 impl Target {
     pub fn from_entry(parent: &Path, n: &Node, tree: &Arc<Shared>) -> Self {
         Self {
@@ -253,13 +262,21 @@ impl Target {
 
     pub fn apply(&self, mode: Mode) -> Result<(), String> {
         match mode {
-            Mode::Trash => Err(recycle::unavailable().into()),
+            Mode::Trash => self.checked(Some(recycle::send), |_, _| Err(changed())),
             Mode::Erase => self.execute(Pin::erase),
         }
     }
 
     fn execute(
         &self,
+        commit: impl FnMut(Pin, &Anchor) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.checked(None, commit)
+    }
+
+    fn checked(
+        &self,
+        recycle: Option<Recycle>,
         mut commit: impl FnMut(Pin, &Anchor) -> Result<(), String>,
     ) -> Result<(), String> {
         validate_path(&self.path)?;
@@ -321,6 +338,12 @@ impl Target {
             walk(&tree, anchor, pin, node.dir, false, &mut commit)?;
             for p in &parents {
                 p.verify(anchor)?;
+            }
+            // The Shell moves the selected item as one unit. Never hand this
+            // request to the destructive, per-entry commit loop.
+            if let Some(send) = recycle {
+                let pin = Pin::acquire(anchor, &path, key, false)?;
+                return send(pin, anchor);
             }
             let pin = Pin::acquire(anchor, &path, key, true)?;
             let mut removed = 0;

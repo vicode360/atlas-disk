@@ -39,6 +39,15 @@ jobs:
         run: cargo clippy --locked --release --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked --release --all-targets
+      - name: Exercise real removal only in the disposable hosted VM
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 4
+        run: |
+          $log = cargo test --locked --release --bin Atlas removal::tests::disposable_ -- --ignored --test-threads=1 --nocapture
+          $log
+          if ($LASTEXITCODE -ne 0 -or -not ($log -match 'test result: ok. 2 passed')) {
+            throw 'Expected both real NTFS fixtures to pass on disposable data.'
+          }
       - name: Require EN and PT-BR regression coverage
         run: |
           $log = cargo test --locked --release --bin Atlas -- lang::tests::
