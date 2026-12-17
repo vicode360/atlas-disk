@@ -201,27 +201,49 @@ impl Store {
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
             let name = entry.file_name();
-            let Some(raw) = name
-                .to_str()
-                .and_then(|n| n.strip_prefix(PENDING_PREFIX))
-                .and_then(|n| n.strip_suffix(".tmp"))
-            else {
+            let Some(name) = name.to_str().filter(|n| owned_pending_name(n)) else {
                 continue;
             };
-            if let Some((nonce, pid)) = raw.split_once('-') {
-                if nonce.len() == 32
-                    && pid.len() == 8
-                    && nonce
-                        .bytes()
-                        .chain(pid.bytes())
-                        .all(|byte| byte.is_ascii_hexdigit())
-                {
-                    remove_owned(&entry.path())?;
-                }
+            // Ignore lookalikes not carrying the cache header. Refuse to
+            // follow links even when their leaf name happens to match.
+            let file = self.read(name)?;
+            let mut header = Vec::new();
+            file.take(MAGIC.len() as u64).read_to_end(&mut header)?;
+            if MAGIC.starts_with(&header) {
+                remove_owned(&entry.path())?;
             }
         }
         Ok(())
     }
+}
+
+fn owned_pending_name(name: &str) -> bool {
+    let Some(filename) = name.strip_suffix(".tmp") else {
+        return false;
+    };
+    if let Some((nonce, pid)) = filename
+        .strip_prefix(PENDING_PREFIX)
+        .and_then(|s| s.split_once('-'))
+    {
+        return nonce.len() == 32
+            && pid.len() == 8
+            && nonce
+                .bytes()
+                .chain(pid.bytes())
+                .all(|b| b.is_ascii_hexdigit());
+    }
+    // Alpha.1 used a decimal process id and UNIX timestamp in nanoseconds.
+    let Some((pid, nonce)) = filename
+        .strip_prefix("scan-cache-")
+        .and_then(|s| s.split_once('-'))
+    else {
+        return false;
+    };
+    pid.parse::<u32>()
+        .is_ok_and(|v| v > 0 && v.to_string() == pid)
+        && nonce
+            .parse::<u128>()
+            .is_ok_and(|v| v >= 1_000_000_000_000_000_000 && v.to_string() == nonce)
 }
 
 #[derive(Default)]
@@ -630,9 +652,15 @@ mod tests {
         assert!(second.clear().is_err());
         assert!(second.set_enabled(true).is_err());
         let pending = settings.join("atlas-cache-v1-01234567890123456789012345678901-00001234.tmp");
-        fs::write(&pending, b"abandoned snapshot").unwrap();
+        fs::write(&pending, MAGIC).unwrap();
+        let legacy = settings.join("scan-cache-321-1797400000000000000.tmp");
+        let unrelated = settings.join("scan-cache-322-1797400000000000000.tmp");
+        fs::write(&legacy, MAGIC).unwrap();
+        fs::write(&unrelated, b"unrelated").unwrap();
         cache.clear().unwrap();
-        assert!(!pending.exists());
+        assert!(!pending.exists() && !legacy.exists());
+        assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated");
+        fs::remove_file(unrelated).unwrap();
         assert!(cache.load(ticket, &source, None).is_none());
         assert!(cache.save(ticket, &t, || false).is_none());
         let new_ticket = cache.ticket().unwrap();
@@ -710,6 +738,24 @@ mod tests {
         fs::remove_file(sentinel).unwrap();
         fs::remove_dir(other).unwrap();
         fs::remove_dir(fixture).unwrap();
+    }
+
+    #[test]
+    fn legacy_cleanup_matches_only_known_owned_names() {
+        assert!(owned_pending_name("scan-cache-321-1797400000000000000.tmp"));
+        assert!(owned_pending_name(
+            "atlas-cache-v1-01234567890123456789012345678901-00001234.tmp"
+        ));
+        for rejected in [
+            "scan-cache-0-1797400000000000000.tmp",
+            "scan-cache-00321-1797400000000000000.tmp",
+            "scan-cache-321-example.tmp",
+            "scan-cache-321-1.tmp",
+            "scan-cache-321-1797400000000000000.tmp.bak",
+            "atlas-cache-v1-01234567890123456789012345678901-0000123z.tmp",
+        ] {
+            assert!(!owned_pending_name(rejected), "{rejected}");
+        }
     }
 
     #[test]
