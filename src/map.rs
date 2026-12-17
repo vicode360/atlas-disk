@@ -205,6 +205,7 @@ impl Map {
             v.push(Tile {
                 slot: usize::MAX,
                 n: Node {
+                    identity: 0,
                     name: "Outros itens".into(),
                     size: left,
                     files: 0,
@@ -789,6 +790,7 @@ mod tests {
     use super::*;
     fn dir(name: &str, d: usize, size: u64) -> Node {
         Node {
+            identity: 0,
             name: name.into(),
             dir: d,
             size,
@@ -963,6 +965,7 @@ mod perf {
             for j in 1..=400 {
                 let size = 4_000_000_000u64 / (j as u64 * j as u64 + i as u64);
                 t.branches[i].nodes.push(Node {
+                    identity: 0,
                     name: format!("arquivo_{i}_{j}.dll").into(),
                     size,
                     dir: 0,
@@ -972,6 +975,7 @@ mod perf {
             }
             t.size += bytes;
             t.branches[ROOT].nodes.push(Node {
+                identity: 0,
                 name: format!("Pasta {i}").into(),
                 size: bytes,
                 dir: i,

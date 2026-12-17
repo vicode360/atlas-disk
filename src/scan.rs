@@ -37,7 +37,7 @@ struct Raw {
     name: Box<str>,
     size: u64,
     id: i64,
-    dir: bool,
+    branch: usize,
 }
 #[derive(Clone)]
 pub struct Node {
@@ -45,6 +45,7 @@ pub struct Node {
     pub size: u64,
     pub files: u64,
     pub dir: usize,
+    pub identity: u64,
 }
 #[derive(Default)]
 pub struct Branch {
@@ -108,7 +109,7 @@ fn list(path: &Path, s: &Stats, nodes: &mut Vec<Raw>) -> std::io::Result<()> {
                         name: name.into(),
                         size: r.AllocationSize.max(0) as u64,
                         id: r.FileId,
-                        dir,
+                        branch: usize::from(dir),
                     });
                 } else {
                     s.issue(path, "Nome de arquivo inválido nesta pasta");
@@ -141,9 +142,9 @@ fn walk(path: &Path, id: usize, s: &Stats, tx: &mpsc::SyncSender<Batch>, depth: 
     }
     let mut dirs = Vec::new();
     for row in &mut nodes {
-        if row.dir {
+        if row.branch != 0 {
             let child = s.next.fetch_add(1, Relaxed) + ROOT + 1;
-            row.id = child as i64;
+            row.branch = child;
             dirs.push((child, path.join(&*row.name)));
         }
     }
@@ -159,14 +160,15 @@ impl Tree {
         let mut count = 0;
         let mut children = Vec::with_capacity(rows.len());
         for row in rows {
-            if row.dir {
-                let d = row.id as usize;
+            if row.branch != 0 {
+                let d = row.branch;
                 if self.branches.len() <= d {
                     self.branches.resize_with(d + 1, Branch::default);
                 }
                 self.branches[d].parent = Some((id, children.len()));
                 children.push(Node {
                     name: row.name,
+                    identity: row.id as u64,
                     dir: d,
                     size: 0,
                     files: 0,
@@ -181,6 +183,7 @@ impl Tree {
                 count += 1;
                 children.push(Node {
                     name: row.name,
+                    identity: row.id as u64,
                     dir: 0,
                     size,
                     files: 1,
@@ -246,7 +249,7 @@ mod verify {
         let mut ids = HashSet::new();
         let entry = |name: &str, dir: bool, id, size| Raw {
             name: name.into(),
-            dir,
+            branch: if dir { id as usize } else { 0 },
             id,
             size,
         };

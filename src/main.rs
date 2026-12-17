@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod map;
+mod removal;
 mod scan;
 mod ui;
 use crate::{
@@ -993,6 +994,7 @@ mod tests {
         t.branches.resize_with(2, Branch::default);
         for (name, size) in [("Alfa", 60), ("Beta", 40)] {
             t.branches[ROOT].nodes.push(Node {
+                identity: 0,
                 name: name.into(),
                 size,
                 files: 1,
