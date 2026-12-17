@@ -222,11 +222,26 @@ fn partial_result_counts_only_committed_children_and_stops() {
 }
 
 #[test]
-fn recycle_is_rejected_before_windows_can_remove_anything() {
+fn recycle_rejects_stale_item_before_entering_shell() {
     let f = Fixture::new();
     let t = f.file();
-    assert_eq!(t.apply(Mode::Trash).unwrap_err(), recycle::unavailable());
-    assert_eq!(fs::read(f.item()).unwrap(), b"original");
+    fs::rename(f.item(), f.dir.join("before")).unwrap();
+    fs::write(f.item(), b"replacement").unwrap();
+    assert!(t.apply(Mode::Trash).is_err());
+    assert_eq!(fs::read(f.item()).unwrap(), b"replacement");
+}
+
+#[test]
+#[ignore = "Disposable Windows NTFS VM only. Moves synthetic items into the Recycle Bin"]
+fn disposable_recycle_fixture() {
+    let f = Fixture::new();
+    f.file().apply(Mode::Trash).unwrap();
+    assert!(!f.item().try_exists().unwrap());
+    let folder = f.base().join("folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("child.txt"), b"fixture").unwrap();
+    f.select().apply(Mode::Trash).unwrap();
+    assert!(!folder.try_exists().unwrap());
 }
 
 #[test]

@@ -1,0 +1,54 @@
+name: Bug report
+description: Report a reproducible problem using synthetic data only.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For possible data loss, wrong-target deletion or a security issue, do not submit this form.
+        Follow SECURITY.md privately. Respond in English or Portuguese.
+  - type: input
+    id: environment
+    attributes:
+      label: Atlas version, Windows build and filesystem
+      placeholder: "0.5.1, Windows 11 x64, local NTFS"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Scanning
+        - Map and list
+        - Confirmation UI
+        - Language and accessibility
+        - Build and documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Describe the smallest synthetic example. Omit personal paths and raw logs.
+      placeholder: |
+        1. Create Demo with two small synthetic files.
+        2. Open Demo in Atlas.
+        3. Describe the action and what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected result, observed result and impact
+      description: Include a repeatable acceptance check and any workaround.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I used synthetic data only and removed private information.
+          required: true

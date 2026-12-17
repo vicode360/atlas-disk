@@ -20,7 +20,7 @@ Execute Atlas.exe e clique em um disco. Para analisar só uma pasta, use Escolhe
 
 Clique com o botão direito no arquivo, na pasta ou no título de uma pasta expandida. O menu também funciona na lista **Conteúdo**. Confira o caminho completo e a ação antes de confirmar. Esc ou **Cancelar** fecha a confirmação.
 
-- **Lixeira indisponível.** A API do Windows não garante que o item permaneça o mesmo até a movimentação final por caminho. O Atlas bloqueia o pedido e nunca o converte em exclusão permanente. Para conferir e reciclar um item, use o Explorador de Arquivos.
+- **Mover para a Lixeira** usa o Windows após validar o item em NTFS local fixo. O Atlas reconfere a identidade antes do envio e verifica o mesmo objeto na Lixeira depois. O Windows move por caminho e a operação não é atômica com a conferência. Evite alterações simultâneas. Se o Windows sinalizar exclusão direta, o Atlas veta a operação e nunca repete o pedido como exclusão permanente.
 - **Excluir permanentemente** exige uma confirmação própria e não pode ser desfeito. A análise precisa estar concluída em uma unidade NTFS local fixa. O Atlas confere o GUID e o número de série da unidade, os identificadores, o tipo, o caminho normalizado e os diretórios ancestrais. Caminhos do sistema, pontos de reanálise e itens não verificados são bloqueados.
 - Para uma pasta, o Atlas primeiro compara o conteúdo com a análise. Depois confere cada item outra vez e remove pela referência já aberta, sem repetir a exclusão pelo nome. Uma entrada nova, ausente ou inacessível interrompe o processo. O que já foi excluído antes da falha não pode ser recuperado pelo Atlas.
 - O mapa é atualizado após o sucesso ou quando você fecha a mensagem de erro. O Atlas procura manter os ramos abertos na mesma unidade.
@@ -54,7 +54,7 @@ GetFileInformationByHandleEx, lotes de 64 KiB reutilizados por thread e até 10 
 https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_both_dir_info
 
 
-Os testes normais usam dados sintéticos e simulam a etapa final de exclusão. Execute `cargo test --release --locked --bin Atlas disposable_windows_fixture -- --ignored` **somente em uma máquina virtual NTFS descartável**. O teste exclui de fato os arquivos e a pasta que criou.
+Os testes padrão simulam a etapa final. Os dois testes de remoção real rodam na integração contínua em máquinas virtuais descartáveis com Windows e NTFS. Eles enviam à Lixeira e excluem permanentemente apenas os próprios dados de teste e conferem um arquivo externo de controle. Consulte o resultado do teste do Windows.
 
 ## Busca global e seleção
 
@@ -81,5 +81,3 @@ Comparação da versão 0.2 com a 0.3 em release, com aquecimento separado e ord
 
 - Desenho do mapa em CPU, incluindo tesselação egui. Cenário sintético de 2.000 itens em cinco pastas, 1360 × 768. Mediana de cinco medianas de 180 quadros após 20 de aquecimento por execução. 1,737 ms na versão anterior e 0,929 ms na nova. Esse indicador não mede GPU ou FPS na tela.
 - Leitura de 36.865 arquivos e 8.356 pastas do registro local de fontes do Cargo. Medianas de 13 leituras por versão com cache aquecido e dez threads. 82 ms e 80 ms. As duas versões retornaram 1.229.906.136 bytes e zero falhas na amostra. A diferença de tempo da varredura é pequena em relação à variação entre leituras.
-
-Esta é uma versão de teste. Ainda falta homologar a exclusão permanente real numa máquina virtual descartável com Windows e NTFS.
