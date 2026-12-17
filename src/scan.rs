@@ -39,6 +39,8 @@ impl Stats {
 struct Raw {
     name: Box<str>,
     size: u64,
+    logical: u64,
+    attributes: u32,
     id: i64,
     modified: i64,
     branch: usize,
@@ -49,6 +51,10 @@ pub struct Node {
     pub size: u64,
     // Keep the actual allocation even when a hard link earns no map area.
     pub allocated: u64,
+    #[allow(dead_code)]
+    pub logical: u64,
+    #[allow(dead_code)]
+    pub attributes: u32,
     pub modified: i64,
     pub files: u64,
     pub dir: usize,
@@ -131,6 +137,8 @@ fn list(
                     nodes.push(Raw {
                         name: name.into(),
                         size: r.AllocationSize.max(0) as u64,
+                        logical: r.EndOfFile.max(0) as u64,
+                        attributes: r.FileAttributes,
                         id: r.FileId,
                         modified: r.LastWriteTime,
                         branch: usize::from(dir),
@@ -271,9 +279,13 @@ impl Tree {
                     return None;
                 }
                 let mtime = i64::try_from(handle.metadata().ok()?.last_write_time()).ok()?;
-                Some((data.AllocationSize.max(0) as u64, mtime))
+                Some((
+                    data.AllocationSize.max(0) as u64,
+                    data.EndOfFile.max(0) as u64,
+                    mtime,
+                ))
             });
-            let Some((allocated, modified)) = info else {
+            let Some((allocated, logical, modified)) = info else {
                 for (branch, _, path) in group {
                     self.branches[branch].fully_enumerated = false;
                     stats.issue(&path, "Hard link allocation could not be verified");
@@ -285,6 +297,7 @@ impl Tree {
                 let n = &mut self.branches[*branch].nodes[*slot];
                 let before = std::mem::take(&mut n.size);
                 n.allocated = allocated;
+                n.logical = logical;
                 n.modified = modified;
                 self.move_bytes(*branch, before, 0);
             }
@@ -321,6 +334,8 @@ impl Tree {
                     size: 0,
                     allocated: 0,
                     modified: row.modified,
+                    logical: row.logical,
+                    attributes: row.attributes,
                     files: 0,
                 });
             } else {
@@ -339,6 +354,8 @@ impl Tree {
                     size,
                     allocated: row.size,
                     modified: row.modified,
+                    logical: row.logical,
+                    attributes: row.attributes,
                     files: 1,
                 });
             }
@@ -509,6 +526,8 @@ pub fn reconcile(
                     .map(|n| Raw {
                         name: n.name.clone(),
                         size: n.allocated,
+                        logical: n.logical,
+                        attributes: n.attributes,
                         id: n.identity as i64,
                         modified: n.modified,
                         branch: n.dir,
@@ -590,6 +609,8 @@ mod verify {
             branch: if dir { id as usize } else { 0 },
             id,
             modified: 0,
+            logical: size,
+            attributes: 0,
             size,
         };
         t.merge(

@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 mod cache;
+mod duplicates;
 mod file_ui;
+mod history;
 mod lang;
 mod live;
 mod map;
@@ -587,6 +589,8 @@ struct Atlas {
     list: Option<Listing>,
     search: search::Search,
     cache: cache::Cache,
+    history: history::History,
+    duplicates: duplicates::Duplicates,
     cache_panel: bool,
     map_panel: bool,
     live: Option<live::Session>,
@@ -611,6 +615,8 @@ impl Atlas {
             list: None,
             search: search::Search::default(),
             cache: cache::Cache::new(),
+            history: history::History::default(),
+            duplicates: duplicates::Duplicates::default(),
             cache_panel: false,
             map_panel: false,
             live: None,
@@ -623,6 +629,7 @@ impl Atlas {
     }
     fn start(&mut self, d: Drive, ctx: &Context, previous: Option<identity::Anchor>) {
         self.live = None;
+        self.duplicates.discard();
         self.live_manual_stale = false;
         if self.job.is_none() {
             let monitor = ctx.input(|i| i.viewport().monitor_size.unwrap_or(vec2(1400., 900.)));
@@ -1201,6 +1208,7 @@ impl Atlas {
                     if let Some(j) = &mut self.job { j.preview = None; j.cached = None; }
                 }
                 if let Some(msg) = self.cache_message { ui.label(msg); }
+                if ui.button(tr("Storage history","Histórico de uso")).clicked() { self.history.open=true; }
             });
     }
     fn map_controls(&mut self, ctx: &Context) {
@@ -1210,6 +1218,8 @@ impl Atlas {
         if !self.map_panel || self.picking {
             return;
         }
+        let history = &mut self.history;
+        let duplicates = &mut self.duplicates;
         Window::new(tr("Map layers and live updates", "Camadas e mapa ao vivo"))
             .id(Id::new("atlas_layers_live")).open(&mut self.map_panel)
             .default_width(345.).show(ctx, |ui| {
@@ -1218,6 +1228,10 @@ impl Atlas {
                         ui.selectable_value(&mut job.map.layer, layer, layer.label());
                     });
                 job.map.layer.legend(ui);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(tr("Storage history","Histórico de uso")).clicked() { history.open=true; }
+                    if ui.button(tr("Duplicate review","Revisão de duplicatas")).clicked() { duplicates.open=true; }
+                });
                 if job.map.layer == Layer::Age {
                     ui.label(tr("Age uses last modification relative to the analysis.", "Idade usa a última modificação em relação à análise."));
                 }
@@ -1253,6 +1267,7 @@ impl Atlas {
         };
         watch.collect();
         if watch.status != live::Status::Watching {
+            self.duplicates.discard();
             self.list = None;
             self.search.close();
             if self
@@ -1265,6 +1280,7 @@ impl Atlas {
         }
         if !self.picking && self.action.is_none() && job.worker.is_none() {
             if let Some((tree, stats)) = watch.update(&job.data, ctx) {
+                self.duplicates.discard();
                 let mut map = Map::default();
                 if let Ok(old) = job.data.read() {
                     map.reconnect_view(&job.map, &old, self.motion);
@@ -1387,6 +1403,40 @@ impl Atlas {
         if self.action.is_none() {
             self.cache_controls(ctx);
             self.map_controls(ctx);
+            if !self.picking {
+                let current = !self.live_manual_stale
+                    && self
+                        .live
+                        .as_ref()
+                        .is_none_or(|w| w.status == live::Status::Watching);
+                let anchor = self
+                    .job
+                    .as_ref()
+                    .filter(|j| current && j.worker.is_none() && j.preview.is_none())
+                    .and_then(|j| {
+                        let t = j.data.read().ok()?;
+                        if !t.complete {
+                            return None;
+                        }
+                        t.anchor.clone()
+                    });
+                if anchor.is_none() {
+                    self.duplicates.discard();
+                }
+                let root = self
+                    .job
+                    .as_ref()
+                    .zip(anchor.as_ref())
+                    .map(|(j, a)| (&j.data, a, j.drive.used));
+                self.history.show(ctx, &self.cache, root);
+                if let Some(j) = &self.job {
+                    self.duplicates
+                        .show(ctx, &j.data, &j.drive.path, anchor.is_some());
+                }
+            } else {
+                self.duplicates.discard();
+                self.history.show(ctx, &self.cache, None);
+            }
         }
         if let Some((msg, when)) = self.notice {
             file_ui::notice(ctx, msg, when);

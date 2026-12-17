@@ -39,6 +39,8 @@ const MAX_BINDING: usize = 131_072;
 
 const SNAPSHOT: &str = "scan-cache-v1.bin";
 const PREFERENCE: &str = "scan-cache-enabled.txt";
+const HISTORY: &str = "history-v1.bin";
+const HISTORY_PREF: &str = "history-enabled-v1.txt";
 const LEASE: &str = "scan-cache-v1.lock";
 const PENDING_PREFIX: &str = "atlas-cache-v1-";
 
@@ -49,6 +51,19 @@ fn invalid() -> io::Error {
 fn is_regular(file: &File) -> io::Result<()> {
     let meta = file.metadata()?;
     if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn is_single_link(file: &File) -> io::Result<()> {
+    is_regular(file)?;
+    let mut identity = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the open handle and fixed size output live through the call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut identity) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if identity.nNumberOfLinks != 1 {
         return Err(invalid());
     }
     Ok(())
@@ -146,12 +161,12 @@ impl Store {
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(self.root.join(name))?;
-        is_regular(&file)?;
+        is_single_link(&file)?;
         Ok(file)
     }
 
-    fn enabled(&self) -> bool {
-        let Ok(file) = self.read(PREFERENCE) else {
+    fn enabled(&self, pref: &str) -> bool {
+        let Ok(file) = self.read(pref) else {
             return false;
         };
         let mut reply = Vec::new();
@@ -171,15 +186,7 @@ impl Store {
             .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(self.root.join(name))?;
-        is_regular(&file)?;
-        let mut identity = BY_HANDLE_FILE_INFORMATION::default();
-        // SAFETY: the open handle and correctly sized output live through the call.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut identity) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if identity.nNumberOfLinks != 1 {
-            return Err(invalid());
-        }
+        is_single_link(&file)?;
         file.set_len(0)?;
         file.write_all(bytes)?;
         file.sync_all()
@@ -217,6 +224,14 @@ impl Store {
     }
 }
 
+fn clear_history_file(store: &Store) -> io::Result<()> {
+    // Only this exact app-owned filename is cleared. Never enumerate source roots.
+    match fs::remove_file(store.root.join(HISTORY)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
 fn owned_pending_name(name: &str) -> bool {
     let Some(filename) = name.strip_suffix(".tmp") else {
         return false;
@@ -250,6 +265,8 @@ fn owned_pending_name(name: &str) -> bool {
 struct State {
     enabled: bool,
     generation: u64,
+    history: bool,
+    history_generation: u64,
     store: Option<Arc<Store>>,
 }
 
@@ -287,13 +304,16 @@ impl Cache {
             .as_deref()
             .and_then(|p| Store::open(p, false, false).ok())
             .map(Arc::new);
-        let enabled = store.as_ref().is_some_and(|s| s.enabled());
+        let enabled = store.as_ref().is_some_and(|s| s.enabled(PREFERENCE));
+        let history = store.as_ref().is_some_and(|s| s.enabled(HISTORY_PREF));
         Self {
             root,
             state: Arc::new(Mutex::new(State {
                 enabled,
                 store,
                 generation: 0,
+                history,
+                history_generation: 0,
             })),
         }
     }
@@ -306,6 +326,66 @@ impl Cache {
         let store = Arc::new(Store::open(path, create, true)?);
         s.store = Some(store.clone());
         Ok(store)
+    }
+
+    pub fn history_ticket(&self) -> Option<u64> {
+        let state = self.state.lock().ok()?;
+        (state.history && state.store.is_some()).then_some(state.history_generation)
+    }
+    pub fn set_history(&self, enabled: bool) -> io::Result<()> {
+        let mut s = self.state.lock().map_err(|_| io::ErrorKind::Other)?;
+        s.history_generation = s.history_generation.wrapping_add(1);
+        s.history = false;
+        let store = self.acquire(&mut s, enabled)?;
+        let result = store.write_checked(HISTORY_PREF, if enabled { b"on\n" } else { b"off\n" });
+        if !enabled {
+            return result.and(clear_history_file(&store));
+        }
+        result?;
+        s.history = true;
+        Ok(())
+    }
+    pub fn clear_history(&self) -> io::Result<()> {
+        let mut s = self.state.lock().map_err(|_| io::ErrorKind::Other)?;
+        s.history_generation = s.history_generation.wrapping_add(1);
+        match self.acquire(&mut s, false) {
+            Ok(store) => clear_history_file(&store),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+    pub fn read_history(&self) -> io::Result<Vec<u8>> {
+        let s = self.state.lock().map_err(|_| io::ErrorKind::Other)?;
+        if !s.history {
+            return Ok(Vec::new());
+        }
+        let store = s.store.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        let f = match store.read(HISTORY) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let max = crate::history::MAX_BYTES;
+        let size = usize::try_from(f.metadata()?.len()).map_err(|_| invalid())?;
+        if size > max {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::with_capacity(size);
+        f.take((max + 1) as u64).read_to_end(&mut bytes)?;
+        if bytes.len() != size {
+            return Err(invalid());
+        }
+        Ok(bytes)
+    }
+    pub fn write_history(&self, ticket: u64, bytes: &[u8]) -> io::Result<()> {
+        let s = self.state.lock().map_err(|_| io::ErrorKind::Other)?;
+        if !s.history || s.history_generation != ticket || bytes.len() > crate::history::MAX_BYTES {
+            return Err(invalid());
+        }
+        s.store
+            .as_ref()
+            .ok_or(io::ErrorKind::NotFound)?
+            .write_checked(HISTORY, bytes)
     }
 
     pub fn ticket(&self) -> Option<u64> {
@@ -738,6 +818,59 @@ mod tests {
         fs::remove_file(sentinel).unwrap();
         fs::remove_dir(other).unwrap();
         fs::remove_dir(fixture).unwrap();
+    }
+
+    #[test]
+    fn local_history_is_off_and_cannot_reappear_after_clear_or_opt_out() {
+        let base = std::env::current_dir().unwrap();
+        let name = format!(
+            "atlas-check-history-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let root = base.join(&name);
+        fs::create_dir(&root).unwrap();
+        let settings = root.join("settings");
+        let cache = Cache::at(Some(settings.clone()));
+        assert!(cache.history_ticket().is_none());
+        cache.set_history(true).unwrap();
+        let first = cache.history_ticket().unwrap();
+        assert!(cache.ticket().is_none());
+        cache.write_history(first, b"synthetic metadata").unwrap();
+        assert_eq!(cache.read_history().unwrap(), b"synthetic metadata");
+        let concurrent = Cache::at(Some(settings.clone()));
+        assert!(concurrent.history_ticket().is_none());
+        assert!(concurrent.set_history(true).is_err());
+        cache.clear_history().unwrap();
+        assert!(cache.read_history().unwrap().is_empty());
+        assert!(cache.write_history(first, b"stale metadata").is_err());
+        let second = cache.history_ticket().unwrap();
+        cache
+            .write_history(second, b"synthetic metadata II")
+            .unwrap();
+        cache.set_history(false).unwrap();
+        assert!(cache.history_ticket().is_none());
+        assert!(cache.write_history(second, b"stale metadata").is_err());
+        assert!(!settings.join(HISTORY).exists());
+        assert!(!settings.join(SNAPSHOT).exists());
+        drop(cache);
+        drop(concurrent);
+        let restarted = Cache::at(Some(settings.clone()));
+        assert!(restarted.history_ticket().is_none());
+        drop(restarted);
+        let checked = fs::canonicalize(&root).unwrap();
+        assert_eq!(
+            checked.parent(),
+            Some(fs::canonicalize(&base).unwrap().as_path())
+        );
+        assert_eq!(checked.file_name().unwrap(), name.as_str());
+        fs::remove_file(settings.join(LEASE)).unwrap();
+        fs::remove_file(settings.join(HISTORY_PREF)).unwrap();
+        fs::remove_dir(settings).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]
