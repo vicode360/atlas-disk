@@ -55,3 +55,10 @@ https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_b
 
 
 Os testes padrão simulam a etapa final. Os dois testes de remoção real rodam na integração contínua em máquinas virtuais descartáveis com Windows e NTFS. Eles enviam à Lixeira e excluem permanentemente apenas os próprios dados de teste e conferem um arquivo externo de controle. Consulte o resultado do teste do Windows.
+
+## Validação local da versão 0.3
+
+Comparação da versão 0.2 com a 0.3 em release, com aquecimento separado e ordem alternada no mesmo PC. Os resultados variam com o disco, a carga e o cache do Windows.
+
+- Desenho do mapa em CPU, incluindo tesselação egui. Cenário sintético de 2.000 itens em cinco pastas, 1360 × 768. Mediana de cinco medianas de 180 quadros após 20 de aquecimento por execução. 1,737 ms na versão anterior e 0,929 ms na nova. Esse indicador não mede GPU ou FPS na tela.
+- Leitura de 36.865 arquivos e 8.356 pastas do registro local de fontes do Cargo. Medianas de 13 leituras por versão com cache aquecido e dez threads. 82 ms e 80 ms. As duas versões retornaram 1.229.906.136 bytes e zero falhas na amostra. A diferença de tempo da varredura é pequena em relação à variação entre leituras.
