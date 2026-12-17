@@ -1,17 +1,33 @@
 //! Optional one-snapshot cache for the last completed local NTFS scan.
 //! A decoded cache is a painting input only: it never reaches live selection,
 //! global search, Explorer actions, or removal verification.
+#[cfg(not(test))]
+use crate::ui::settings_path;
 use crate::{
     map::Map,
-    scan::{identity::Anchor, Branch, Node, Tree, ROOT},
-    ui::settings_path,
+    scan::{
+        identity::{Anchor, Key},
+        Branch, Node, Tree, ROOT,
+    },
 };
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    os::windows::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
+    path::{Component, Path, PathBuf, Prefix},
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+};
+use windows_sys::Win32::{
+    Storage::FileSystem::{
+        GetDriveTypeW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+    },
+    System::WindowsProgramming::DRIVE_FIXED,
 };
 
 const MAGIC: &[u8] = b"ATL-CACHE-1\n";
@@ -21,10 +37,198 @@ const MAX_BRANCHES: usize = 1_000_002;
 const MAX_NAME: usize = 1024;
 const MAX_BINDING: usize = 131_072;
 
+const SNAPSHOT: &str = "scan-cache-v1.bin";
+const PREFERENCE: &str = "scan-cache-enabled.txt";
+const LEASE: &str = "scan-cache-v1.lock";
+const PENDING_PREFIX: &str = "atlas-cache-v1-";
+
+fn invalid() -> io::Error {
+    io::ErrorKind::InvalidData.into()
+}
+
+fn is_regular(file: &File) -> io::Result<()> {
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+struct Store {
+    root: PathBuf,
+    // Directory pins deny replacement/rename while files are in use. The
+    // Windows share denial on the lease is retained across Atlas processes.
+    _directories: Vec<File>,
+    _lease: File,
+}
+
+impl Store {
+    fn open(root: &Path, create: bool, create_lease: bool) -> io::Result<Self> {
+        if !root.is_absolute()
+            || !matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+            || root.components().skip(2).any(|part| match part {
+                Component::Normal(n) => n
+                    .to_str()
+                    .is_none_or(|s| s.contains(':') || s.ends_with([' ', '.'])),
+                _ => true,
+            })
+        {
+            return Err(invalid());
+        }
+        let disk = root.ancestors().last().ok_or_else(invalid)?;
+        let wide: Vec<u16> = disk.as_os_str().encode_wide().chain([0]).collect();
+        // Reject redirected network and removable stores before opening them.
+        if unsafe { GetDriveTypeW(wide.as_ptr()) } != DRIVE_FIXED {
+            return Err(invalid());
+        }
+        let parent = root.parent().ok_or_else(invalid)?;
+        let parent_anchor = Anchor::capture(parent).ok_or_else(invalid)?;
+        let chain: Vec<_> = parent.ancestors().collect();
+        if chain.len() != parent_anchor.chain.len() {
+            return Err(invalid());
+        }
+        let mut directories = Vec::with_capacity(chain.len() + 1);
+        for (path, key) in chain.into_iter().rev().zip(&parent_anchor.chain) {
+            let f = Self::pin(path)?;
+            if Key::read(&f)? != *key || !parent_anchor.matches(path, &f) {
+                return Err(invalid());
+            }
+            directories.push(f);
+        }
+        let target = match Self::pin(root) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
+                // Create only our own leaf, under the actively pinned local
+                // AppData directory, never a redirected layout.
+                fs::create_dir(root)?;
+                Self::pin(root)?
+            }
+            result => result?,
+        };
+        let anchor = Anchor::capture(root).ok_or_else(invalid)?;
+        if anchor.chain.get(..directories.len()) != Some(parent_anchor.chain.as_slice())
+            || anchor.chain.last() != Some(&Key::read(&target)?)
+            || !anchor.matches(root, &target)
+        {
+            return Err(invalid());
+        }
+        directories.push(target);
+
+        let lease = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(create_lease)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(root.join(LEASE))?;
+        is_regular(&lease)?;
+        Ok(Self {
+            root: root.to_owned(),
+            _directories: directories,
+            _lease: lease,
+        })
+    }
+
+    fn pin(path: &Path) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        if !Key::read(&file)?.directory {
+            return Err(invalid());
+        }
+        Ok(file)
+    }
+
+    fn read(&self, name: &str) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.root.join(name))?;
+        is_regular(&file)?;
+        Ok(file)
+    }
+
+    fn enabled(&self) -> bool {
+        let Ok(file) = self.read(PREFERENCE) else {
+            return false;
+        };
+        let mut reply = Vec::new();
+        file.take(5).read_to_end(&mut reply).is_ok() && reply == b"on\n"
+    }
+
+    fn write_checked(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        // Reopening a regular, single-link file by name inside the pinned
+        // directory and then mutating only its exclusive handle avoids
+        // following a substituted link. An interrupted write is rejected by
+        // the exact preference format or the snapshot checksum.
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.root.join(name))?;
+        is_regular(&file)?;
+        let mut identity = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the open handle and correctly sized output live through the call.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut identity) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if identity.nNumberOfLinks != 1 {
+            return Err(invalid());
+        }
+        file.set_len(0)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    }
+
+    fn write_preference(&self, enabled: bool) -> io::Result<()> {
+        self.write_checked(PREFERENCE, if enabled { b"on\n" } else { b"off\n" })
+    }
+
+    fn clear_snapshots(&self) -> io::Result<()> {
+        fn remove_owned(path: &Path) -> io::Result<()> {
+            match fs::remove_file(path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            }
+        }
+
+        remove_owned(&self.root.join(SNAPSHOT))?;
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(raw) = name
+                .to_str()
+                .and_then(|n| n.strip_prefix(PENDING_PREFIX))
+                .and_then(|n| n.strip_suffix(".tmp"))
+            else {
+                continue;
+            };
+            if let Some((nonce, pid)) = raw.split_once('-') {
+                if nonce.len() == 32
+                    && pid.len() == 8
+                    && nonce
+                        .bytes()
+                        .chain(pid.bytes())
+                        .all(|byte| byte.is_ascii_hexdigit())
+                {
+                    remove_owned(&entry.path())?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct State {
     enabled: bool,
     generation: u64,
+    store: Option<Arc<Store>>,
 }
 
 #[derive(Clone)]
@@ -41,62 +245,93 @@ pub struct Preview {
 
 impl Cache {
     pub fn new() -> Self {
-        let root = settings_path().and_then(|p| p.parent().map(Path::to_path_buf));
-        let enabled = root.as_ref().is_some_and(|p| {
-            fs::read(p.join("scan-cache-enabled.txt")).is_ok_and(|v| v == b"on\n")
+        #[cfg(not(test))]
+        let root = settings_path().and_then(|p| {
+            let apparent = p.parent()?;
+            let profile = PathBuf::from(std::env::var_os("USERPROFILE")?);
+            let expected = profile.join("AppData").join("Local").join("Atlas");
+            apparent
+                .as_os_str()
+                .eq_ignore_ascii_case(expected.as_os_str())
+                .then(|| apparent.to_owned())
         });
+        #[cfg(test)]
+        let root = None;
+        Self::at(root)
+    }
+
+    fn at(root: Option<PathBuf>) -> Self {
+        let store = root
+            .as_deref()
+            .and_then(|p| Store::open(p, false, false).ok())
+            .map(Arc::new);
+        let enabled = store.as_ref().is_some_and(|s| s.enabled());
         Self {
             root,
             state: Arc::new(Mutex::new(State {
                 enabled,
+                store,
                 generation: 0,
             })),
         }
     }
 
+    fn acquire(&self, s: &mut State, create: bool) -> io::Result<Arc<Store>> {
+        if let Some(store) = &s.store {
+            return Ok(store.clone());
+        }
+        let path = self.root.as_deref().ok_or(io::ErrorKind::NotFound)?;
+        let store = Arc::new(Store::open(path, create, true)?);
+        s.store = Some(store.clone());
+        Ok(store)
+    }
+
     pub fn ticket(&self) -> Option<u64> {
         let s = self.state.lock().ok()?;
-        (s.enabled && self.root.is_some()).then_some(s.generation)
+        (s.enabled && s.store.is_some()).then_some(s.generation)
     }
 
     pub fn set_enabled(&self, enabled: bool) -> io::Result<()> {
-        let root = self.root.as_ref().ok_or(io::ErrorKind::NotFound)?;
         let mut s = self.state.lock().map_err(|_| io::ErrorKind::Other)?;
-        fs::create_dir_all(root)?;
-        fs::write(
-            root.join("scan-cache-enabled.txt"),
-            if enabled {
-                b"on\n".as_slice()
-            } else {
-                b"off\n".as_slice()
-            },
-        )?;
-        s.enabled = enabled;
+        let store = self.acquire(&mut s, enabled)?;
         s.generation = s.generation.wrapping_add(1);
+        s.enabled = false;
+        if !enabled {
+            // Even if disk permissions unexpectedly change, stop the live
+            // process from saving as soon as the user disables the cache.
+            let saved = store.write_preference(false);
+            let cleared = store.clear_snapshots();
+            return saved.and(cleared);
+        }
+        store.write_preference(true)?;
+        s.enabled = true;
         Ok(())
     }
 
     pub fn clear(&self) -> io::Result<()> {
-        let root = self.root.as_ref().ok_or(io::ErrorKind::NotFound)?;
         let mut s = self.state.lock().map_err(|_| io::ErrorKind::Other)?;
         s.generation = s.generation.wrapping_add(1);
-        match fs::remove_file(root.join("scan-cache-v1.bin")) {
+        match self.acquire(&mut s, false) {
+            Ok(store) => store.clear_snapshots(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
+            Err(e) => Err(e),
         }
     }
 
     pub fn load(&self, ticket: u64, root: &Path, previous: Option<&Anchor>) -> Option<Preview> {
-        if self.ticket()? != ticket {
-            return None;
-        }
+        let store = {
+            let s = self.state.lock().ok()?;
+            if !s.enabled || s.generation != ticket {
+                return None;
+            }
+            s.store.clone()?
+        };
         let anchor = Anchor::capture(root)?;
         if previous.is_some_and(|p| p != &anchor) {
             return None;
         }
         let binding = anchor.cache_binding()?;
-        let path = self.root.as_ref()?.join("scan-cache-v1.bin");
-        let file = File::open(path).ok()?;
+        let file = store.read(SNAPSHOT).ok()?;
         let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
         if len > MAX_BYTES {
             return None;
@@ -124,34 +359,13 @@ impl Cache {
         }
         let binding = tree.anchor.as_ref()?.cache_binding()?;
         let bytes = encode(tree, &binding, crate::search::reference_time(), &cancelled)?;
-        let root = self.root.as_ref()?;
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()?
-            .as_nanos();
-        let temporary = root.join(format!("scan-cache-{}-{nonce}.tmp", std::process::id()));
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)
-            .ok()?;
-        let guard = Pending(temporary);
-        file.write_all(&bytes).ok()?;
-        file.sync_all().ok()?;
-        drop(file);
+        // Serialize the checked handle write with Clear and opt-out. Neither
+        // a later process nor an older ticket can repopulate an erased cache.
         let s = self.state.lock().ok()?;
         if !s.enabled || s.generation != ticket || cancelled() {
             return None;
         }
-        fs::rename(&guard.0, root.join("scan-cache-v1.bin")).ok()?;
-        Some(())
-    }
-}
-
-struct Pending(PathBuf);
-impl Drop for Pending {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        s.store.as_ref()?.write_checked(SNAPSHOT, &bytes).ok()
     }
 }
 
@@ -341,6 +555,7 @@ fn decode(bytes: &[u8], binding: &[u8]) -> Option<(Tree, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
     fn tree() -> Tree {
         let mut t = Tree {
             complete: true,
@@ -398,10 +613,7 @@ mod tests {
         fs::create_dir(&fixture).unwrap();
         fs::create_dir(&source).unwrap();
         let settings = fixture.join("settings");
-        let cache = Cache {
-            root: Some(settings.clone()),
-            state: Arc::default(),
-        };
+        let cache = Cache::at(Some(settings.clone()));
         assert!(cache.ticket().is_none());
         cache.set_enabled(true).unwrap();
         let ticket = cache.ticket().unwrap();
@@ -413,20 +625,90 @@ mod tests {
         let preview = cache.load(ticket, &source, t.anchor.as_ref()).unwrap();
         assert_eq!(preview.bytes, 4096);
         assert!(cache.load(ticket, &fixture, None).is_none());
+        let second = Cache::at(Some(settings.clone()));
+        assert!(second.ticket().is_none());
+        assert!(second.clear().is_err());
+        assert!(second.set_enabled(true).is_err());
+        let pending = settings.join("atlas-cache-v1-01234567890123456789012345678901-00001234.tmp");
+        fs::write(&pending, b"abandoned snapshot").unwrap();
         cache.clear().unwrap();
+        assert!(!pending.exists());
         assert!(cache.load(ticket, &source, None).is_none());
         assert!(cache.save(ticket, &t, || false).is_none());
+        let new_ticket = cache.ticket().unwrap();
+        assert!(cache.save(new_ticket, &t, || false).is_some());
         cache.set_enabled(false).unwrap();
         assert!(cache.ticket().is_none());
+        assert!(!settings.join(SNAPSHOT).exists());
+        drop(cache);
+        fs::write(
+            settings.join(PREFERENCE),
+            b"on\ntrailing bytes aren't a preference",
+        )
+        .unwrap();
+        let restarted = Cache::at(Some(settings.clone()));
+        assert!(restarted.ticket().is_none());
+        drop(restarted);
+        drop(second);
         let canonical = fs::canonicalize(&fixture).unwrap();
         assert_eq!(
             canonical.parent(),
             Some(fs::canonicalize(working).unwrap().as_path())
         );
         assert_eq!(canonical.file_name().unwrap(), name.as_str());
-        fs::remove_file(settings.join("scan-cache-enabled.txt")).unwrap();
+        fs::remove_file(settings.join(PREFERENCE)).unwrap();
+        fs::remove_file(settings.join(LEASE)).unwrap();
         fs::remove_dir(settings).unwrap();
         fs::remove_dir(source).unwrap();
+        fs::remove_dir(fixture).unwrap();
+    }
+
+    #[test]
+    fn cache_store_refuses_a_reparse_path_without_writing_to_destination() {
+        let working = std::env::current_dir().unwrap();
+        let name = format!(
+            "atlas-check-cache-link-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let fixture = working.join(&name);
+        fs::create_dir(&fixture).unwrap();
+        let other = fixture.join("external");
+        fs::create_dir(&other).unwrap();
+        let link = fixture.join("junction");
+        let status = std::process::Command::new("powershell.exe").args([
+            "-NoProfile", "-NonInteractive", "-Command",
+            "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:ATLAS_CACHE_LINK -Target $env:ATLAS_CACHE_TARGET | Out-Null",
+        ]).env("ATLAS_CACHE_LINK", &link).env("ATLAS_CACHE_TARGET", &other).status().unwrap();
+        assert!(status.success());
+        let cache = Cache::at(Some(link.clone()));
+        assert!(cache.ticket().is_none());
+        assert!(cache.set_enabled(true).is_err());
+        assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+        let canonical = fs::canonicalize(&fixture).unwrap();
+        assert_eq!(
+            canonical.parent(),
+            Some(fs::canonicalize(working).unwrap().as_path())
+        );
+        assert_eq!(canonical.file_name().unwrap(), name.as_str());
+        fs::remove_dir(link).unwrap();
+        let settings = fixture.join("settings");
+        fs::create_dir(&settings).unwrap();
+        let sentinel = other.join("sentinel.txt");
+        fs::write(&sentinel, b"unaltered").unwrap();
+        fs::hard_link(&sentinel, settings.join(PREFERENCE)).unwrap();
+        let linked = Cache::at(Some(settings.clone()));
+        assert!(linked.set_enabled(true).is_err());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"unaltered");
+        drop(linked);
+        fs::remove_file(settings.join(PREFERENCE)).unwrap();
+        fs::remove_file(settings.join(LEASE)).unwrap();
+        fs::remove_dir(settings).unwrap();
+        fs::remove_file(sentinel).unwrap();
+        fs::remove_dir(other).unwrap();
         fs::remove_dir(fixture).unwrap();
     }
 

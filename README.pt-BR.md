@@ -1,4 +1,4 @@
-# Atlas 0.7.0-alpha.1 para Windows x64
+# Atlas 0.7.0-alpha.2 para Windows x64
 
 [Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
 
@@ -66,7 +66,7 @@ Use Ctrl para alternar itens, Shift para selecionar um intervalo, ou setas e Esp
 
 ## Cache local opcional (prévia)
 
-Abra **Configurações do cache local** para guardar ou apagar uma prévia da última análise concluída. O padrão é desativado. Ao escolher a mesma origem NTFS local fixa, o Atlas pode mostrar a data e o mapa anterior, somente para leitura, enquanto faz uma nova análise. Cache de outra origem ou volume, ou danificado, não é usado. A busca, a inspeção de itens e qualquer exclusão usam somente a análise nova.
+Abra **Configurações do cache local** para guardar ou apagar uma prévia da última análise concluída. O padrão é desativado. O cache guarda nomes, tamanhos e identificadores da origem em texto simples, numa pasta de configurações verificada em NTFS local fixo. Só um processo do Atlas pode usar o cache por vez. Desativar ou limpar apaga as prévias, inclusive arquivos temporários abandonados. Ao escolher a mesma origem NTFS local fixa, o Atlas pode mostrar a data e o mapa anterior, somente para leitura, enquanto faz uma nova análise. Cache de outra origem ou volume, ou danificado, não é usado. A busca, a inspeção de itens e qualquer exclusão usam somente a análise nova.
 
 ## Validação local da versão 0.3
 

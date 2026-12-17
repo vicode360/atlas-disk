@@ -1127,11 +1127,11 @@ impl Atlas {
                 if ui.checkbox(&mut enabled, tr("Keep a local preview of the most recent scan", "Guardar uma prévia local da última análise")).changed() {
                     self.cache_message = if self.cache.set_enabled(enabled).is_ok() {
                         Some(tr("Changes apply to the next scan.", "A mudança vale na próxima análise."))
-                    } else { Some(tr("Could not save the preference.", "Não foi possível salvar a preferência.")) };
+                    } else { Some(tr("Could not update the cache. Check the local NTFS folder and close any other Atlas window.", "Não foi possível alterar o cache. Confira a pasta NTFS local e feche outras janelas do Atlas.")) };
                     if !enabled { if let Some(j) = &mut self.job { j.preview = None; j.cached = None; } }
                 }
-                ui.label(tr("Off by default. Stores names and sizes on this PC only. A cached preview is read-only and is used only for its original NTFS location.",
-                    "Desativado por padrão. Guarda nomes e tamanhos só neste PC. A prévia é apenas para leitura, e só na origem NTFS original."));
+                ui.label(tr("Off by default. Stores file names, sizes and NTFS location identifiers locally in plaintext. Only one Atlas process can use it. Turning it off also clears snapshots.",
+                    "Desativado por padrão. Guarda nomes, tamanhos e identificadores da origem em texto simples. Só um processo do Atlas pode usá-lo. Desativar também apaga as prévias."));
                 if ui.button(tr("Clear cached scan", "Apagar análise do cache")).clicked() {
                     self.cache_message = Some(if self.cache.clear().is_ok() {
                         tr("Cache cleared.", "Cache apagado.")

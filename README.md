@@ -1,4 +1,4 @@
-# Atlas 0.7.0-alpha.1
+# Atlas 0.7.0-alpha.2
 
 A live disk map for Windows x64, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
 
@@ -22,7 +22,7 @@ Use Ctrl to toggle results, Shift to select a range, or the arrow keys and Space
 
 ## Optional local cache (preview)
 
-Open **Local cache settings** to keep one preview of the latest completed scan, or clear it. The default is off. Selecting the same fixed local NTFS source can display a read-only map with its save time while Atlas starts a fresh scan. A different volume/root or a damaged cache is ignored. The preview is never used for search, inspection of a live item, or removal; those features use the fresh scan only.
+Open **Local cache settings** to keep one preview of the latest completed scan, or clear it. The default is off. It stores file names, sizes and NTFS source identifiers in plaintext, only in a verified fixed local NTFS settings folder. One Atlas process controls the cache at a time. Turning it off or clearing it removes snapshots, including abandoned writes. Selecting the same fixed local NTFS source can display a read-only map with its save time while Atlas starts a fresh scan. A different volume/root or a damaged cache is ignored. The preview is never used for search, inspection of a live item, or removal; those features use the fresh scan only.
 
 ## Removal limits
 
