@@ -1,5 +1,11 @@
 # Atlas changelog
 
+## 1.0.0-beta.2
+
+- Support permanent removal of individual recycled items, including orphaned data, and user-accessible game directories under Program Files.
+- Adapt RustyFiles parallel deletion with exclusive file checks, verified handles, separate progress for preflight and deletion, and child-first directory removal.
+- Keep the map interactive on refusal. Show the conflicting filename and apply partial results only for confirmed removals.
+
 ## 1.0.0-beta.1
 
 - Update the map in place after confirmed recycling or permanent removal. Preserve zoom, unrelated folders and surviving hard-link allocations. Request a manual refresh after uncertain results.

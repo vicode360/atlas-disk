@@ -1,14 +1,16 @@
-# Atlas 1.0.0-beta.1 validation
+# Atlas 1.0.0-beta.2 validation
 
 The beta is for evaluation on Windows x64 with fixed local NTFS. Use disposable files to try removal. The portable executable is unsigned. This page records the scope of testing and the remaining work before a release candidate.
 
 ## What changed
 
-A confirmed removal updates the existing tree on the worker thread. Atlas drops the selected subtree, subtracts its totals from the parent chain and keeps the other branch IDs stable. If another hard link survives in the map, it receives the allocated bytes. The disk usage counter is queried separately because files in the Recycle Bin still occupy space. A successful removal never starts a new scan. A failed or uncertain operation locks further removal until the user refreshes the map with F5. Atlas still verifies the selected subtree before removal.
+A confirmed removal updates the existing tree on the worker thread. Atlas drops the selected subtree, subtracts its totals from the parent chain and keeps the other branch IDs stable. If another hard link survives in the map, it receives the allocated bytes. The disk usage counter is queried separately because files in the Recycle Bin still occupy space. A successful removal never starts a new scan. A refusal leaves the map interactive. A partially completed permanent operation subtracts only confirmed removals. Each attempt revalidates its target. F5 is available to refresh after external changes. Atlas still verifies the selected subtree before removal.
 
 Windows can expose stale information for one [hard link](https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links-and-junctions) after writes through another name. Atlas reads directories in batches with [GetFileInformationByHandleEx](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex), tracks file IDs, and resolves repeated IDs on the existing worker pool. It validates identity, reads allocation from the open handle and chooses a stable owner. MFT and journal experiments remain in the developer benchmark.
 
-## Warm scan results
+The permanent deletion worker adapts the RustyFiles index queue, storage seek-penalty query and child-first directory removal. Atlas uses the scanned identities, pins all directory handles and checks file access before the first removal. An exclusive open detects conflicting file use. It reopens and verifies each file on commitment and never forces another program to close. Access can still change after preflight. The Windows Shell handles moves to the bin. The hosted VM checks paired and orphaned Recycle Bin data, sibling preservation and a simulated game tree containing a locked file and read-only asset.
+
+## Warm scan results from beta.1
 
 Each row compares the alpha and beta scanner on the same data using ten threads. Times are medians in milliseconds. Byte totals and entry counts matched. These measure enumeration and accounting. Startup, first paint and file removal are separate costs.
 

@@ -1,15 +1,15 @@
-# Atlas 1.0.0-beta.1
+# Atlas 1.0.0-beta.2
 
 A live disk map for Windows x64, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
 
 ## Windows x64 beta
 
-[Download the portable ZIP and SHA256SUMS](https://github.com/vicode360/atlas-disk/releases/tag/v1.0.0-beta.1) · [Benchmarks and test gaps](docs/beta-validation.md) · [Report a bug](https://github.com/vicode360/atlas-disk/issues/new/choose)
+[Download the portable ZIP and SHA256SUMS](https://github.com/vicode360/atlas-disk/releases/tag/v1.0.0-beta.2) · [Benchmarks and test gaps](docs/beta-validation.md) · [Report a bug](https://github.com/vicode360/atlas-disk/issues/new/choose)
 
 Run the following command in the download folder. Compare the hash with the entry in `SHA256SUMS` before extracting. If they differ, discard the download.
 
 ```powershell
-Get-FileHash .\Atlas-1.0.0-beta.1-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\Atlas-1.0.0-beta.2-windows-x64.zip -Algorithm SHA256
 ```
 
 Extract the ZIP to a folder you control. The executable is unsigned. Use disposable data for removal tests. Physical HDD, Windows Narrator, a clean VM without Rust and a disabled or full Recycle Bin still need hands-on testing.
@@ -55,8 +55,10 @@ Open **Local cache settings** to keep one preview of the latest completed scan, 
 ## Removal limits
 
 - **Move to Recycle Bin** uses the Windows Shell after preflight on fixed local NTFS. Atlas checks the selected identity again in the Shell callback and verifies the original handle in the bin afterward. The Windows move is path-based and cannot be atomic with that check. Avoid concurrent changes. If Windows signals a permanent fallback, Atlas vetoes it and never retries as permanent deletion.
-- Permanent removal requires a completed scan of a fixed, local NTFS volume. Atlas checks the volume GUID and serial, the file identity, type, normalized path and ancestor chain. System paths, reparse points and unverified entries are blocked.
-- Folder removal first checks the scanned subtree, then revalidates each item and removes it by its open handle, not by a second path lookup. A new, missing or unreadable entry stops processing. This is not a transaction: items removed before a failure cannot be restored by Atlas. After success, Atlas updates the affected branch and parent totals in place, preserving zoom and other open folders. Recycling still uses disk space. After a failure or an uncertain result, check the item and press **F5** before another removal. Both actions require a completed scan.
+- Permanent removal requires a completed scan of a fixed, local NTFS volume. Atlas checks the volume GUID and serial, the file identity, type, normalized path and ancestor chain. Windows permissions apply even under `Program Files`. Atlas rejects drive roots, reparse points and unverified entries.
+- Folder removal first checks the scanned subtree, then revalidates each item and removes it by its open handle, not by a second path lookup. A new, missing or unreadable entry stops processing. This is not a transaction: items removed before a failure cannot be restored by Atlas. After success, Atlas updates the affected branch and parent totals in place, preserving zoom and other open folders. Recycling still uses disk space. A refusal leaves the map usable. Close the app using a locked file before retrying. F5 remains available to check external changes. Both actions require a completed scan.
+- In your own Recycle Bin, select a data item (`$R…`). Permanent deletion removes only that item and its verified restore record (`$I…`) when present. Orphaned payloads are supported. Atlas never empties the bin.
+- Atlas adapts [RustyFiles fastdelete](https://github.com/gelenmedya/rustyfiles/blob/a70eab8e9cc8d05074a96c5dd9a97a6287bd7222/crates/rf-win/src/fastdelete.rs) under the [MIT license](docs/RustyFiles-LICENSE.txt). Progress separates file checks from deletion. Removing a game folder does not uninstall the game in Steam.
 
 ## Reading the map
 
