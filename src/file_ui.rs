@@ -21,7 +21,7 @@ pub enum Next {
     Replace(FileDialog),
     List(usize),
     Updated(&'static str, Option<u64>),
-    Uncertain,
+    Review,
 }
 fn row(ui: &mut Ui, label: &str, glyph: &str, danger: bool) -> bool {
     let c = colors(ui.visuals().dark_mode);
@@ -105,7 +105,7 @@ impl FileDialog {
     }
     pub fn dismiss(&self) -> Next {
         match self {
-            Self::Error(..) => Next::Uncertain,
+            Self::Error(..) => Next::Review,
             Self::Working(..) => Next::Keep,
             _ => Next::Close,
         }
@@ -222,12 +222,14 @@ impl FileDialog {
                             ));
                             return;
                         }
-                        if row(
-                            ui,
-                            tr("Move to Recycle Bin", "Mover para a Lixeira"),
-                            "trash",
-                            false,
-                        ) {
+                        if !item.in_bin()
+                            && row(
+                                ui,
+                                tr("Move to Recycle Bin", "Mover para a Lixeira"),
+                                "trash",
+                                false,
+                            )
+                        {
                             next = Next::Replace(Self::Confirm(item.clone(), Mode::Trash));
                         }
                         if row(
@@ -262,7 +264,9 @@ impl FileDialog {
                            ui.label(tr("Includes the contents of this folder. Close apps that may change them.","Inclui o conteúdo da pasta. Feche apps que possam alterá-lo."));
                            ui.add_space(6.);
                         }
-                        let warning=if erase{
+                        let warning=if erase && t.in_bin(){
+                           tr("Only this item and its restore record, if present, will be deleted. This cannot be undone.","Só este item e seu registro de restauração, se houver, serão excluídos. Não é possível desfazer.")
+                        }else if erase{
                            tr("This skips the Recycle Bin and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita.")
                         }else{
                            tr("You can restore this item from the Recycle Bin. It will still use disk space until removed from the bin.","Você poderá restaurar o item pela Lixeira do Windows. O espaço só será liberado quando ele for excluído de lá.")
@@ -305,6 +309,21 @@ impl FileDialog {
                 )),
                 Err(mpsc::TryRecvError::Empty) => {
                     Modal::new(Id::new("working")).show(ctx, |ui| {
+                        if *mode == Mode::Erase && t.is_dir && t.count > 0 {
+                            use std::sync::atomic::Ordering::Relaxed;
+                            let total = t.count as usize;
+                            let checked = t.progress.checked.load(Relaxed);
+                            let removed = t.progress.deleted.load(Relaxed);
+                            let (title, count) = if checked < total {
+                                (tr("Checking files", "Verificando arquivos"), checked)
+                            } else {
+                                (tr("Deleting files", "Excluindo arquivos"), removed)
+                            };
+                            ui.set_width(320.);
+                            ui.label(format!("{title}   {count} / {total}"));
+                            ui.add(ProgressBar::new(count as f32 / total as f32));
+                            return;
+                        }
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(if *mode == Mode::Trash {
@@ -330,29 +349,16 @@ impl FileDialog {
                                 "Não foi possível confirmar a reciclagem",
                             )
                         } else {
-                            tr(
-                                "Could not complete deletion",
-                                "Não foi possível concluir a exclusão",
-                            )
+                            tr("Deletion stopped", "Exclusão interrompida")
                         });
                         ui.add_space(9.);
                         path_card(ui, t);
                         ui.add_space(9.);
                         ui.label(why.as_str());
-                        ui.label(
-                            RichText::new(tr(
-                                "The map may be outdated. Press F5 to rescan before removing more items.",
-                                "O mapa pode estar desatualizado. Use F5 antes de remover mais itens.",
-                            ))
-                            .color(c.sub),
-                        );
                         ui.add_space(14.);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .button(tr("Close", "Fechar"))
-                                .clicked()
-                            {
-                                next = Next::Uncertain;
+                            if ui.button(tr("Close", "Fechar")).clicked() {
+                                next = Next::Review;
                             }
                         });
                     });
@@ -408,7 +414,7 @@ mod tests {
         result
     }
     #[test]
-    fn interrupted_worker_or_error_requires_explicit_refresh() {
+    fn interruption_reports_error_without_forcing_a_rescan() {
         let ctx = Context::default();
         fonts(&ctx);
         for disconnect in [false, true] {
@@ -422,7 +428,7 @@ mod tests {
             let Next::Replace(error) = render(&ctx, &mut working, vec![]) else {
                 panic!("expected interruption report");
             };
-            assert!(matches!(error.dismiss(), Next::Uncertain));
+            assert!(matches!(error.dismiss(), Next::Review));
         }
     }
     #[test]
@@ -442,6 +448,7 @@ mod tests {
                 size: 1024,
                 count: 1,
                 tree: Default::default(),
+                progress: Default::default(),
             };
             let mut d = FileDialog::Menu {
                 item: t,

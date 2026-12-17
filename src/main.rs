@@ -1426,14 +1426,17 @@ impl Atlas {
                     self.after_removal(used);
                     self.notice = Some((msg, Instant::now()));
                 }
-                Next::Uncertain => {
-                    // Partial failures and external replacements are not
-                    // evidence that a particular entry can be subtracted.
-                    self.live_manual_stale = true;
-                    self.duplicates.discard();
-                    self.search.close();
-                    self.list = None;
-                    self.retire_preview();
+                Next::Review => {
+                    // A denied action is not a lost live-update stream. The
+                    // worker applies only confirmed removals, even on partial
+                    // failure. Future actions always verify the original IDs.
+                    if self.job.as_ref().is_some_and(|j| {
+                        j.data.read().is_ok_and(|tree| {
+                            (j.files, j.bytes, j.dirs) != (tree.files, tree.size, tree.dirs)
+                        })
+                    }) {
+                        self.after_removal(None);
+                    }
                 }
                 Next::Replace(d) => self.action = Some(d),
                 Next::Close | Next::Keep => {}
@@ -1682,6 +1685,56 @@ mod tests {
         assert_eq!(job.map.zoom, 2.5);
         assert_eq!(job.files + 1, before);
         assert_eq!(job.map.open.get(&ROOT), Some(&true));
+    }
+    #[test]
+    fn rejected_removal_keeps_the_map_interactive_without_f5() {
+        let ctx = Context::default();
+        let mut a = Atlas::new(&ctx);
+        a.cache = cache::Cache::new();
+        let d = a.folder(std::env::current_dir().unwrap().join("src/scan"));
+        let mut job = Job::begin(d, None, a.cache.clone());
+        job.worker
+            .take()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        job.sync();
+        let tree = job.data.clone();
+        let files = job.files;
+        job.map.zoom = 1.7;
+        a.job = Some(job);
+        a.picking = false;
+        a.action = Some(ItemDialog::Error(
+            Target::default(),
+            removal::Mode::Erase,
+            "File in use".into(),
+        ));
+        for key in [Key::Escape, Key::K] {
+            let _ = ctx.run(
+                RawInput {
+                    events: vec![Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: if key == Key::K {
+                            Modifiers::CTRL
+                        } else {
+                            Modifiers::NONE
+                        },
+                    }],
+                    ..Default::default()
+                },
+                |c| a.render(c),
+            );
+        }
+        let job = a.job.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&tree, &job.data));
+        assert_eq!(job.files, files);
+        assert_eq!(job.map.zoom, 1.7);
+        assert!(
+            !a.live_manual_stale && a.action.is_none() && job.worker.is_none() && a.search.open
+        );
     }
     #[test]
     fn startup_requires_choice() {
