@@ -1,17 +1,25 @@
-# Atlas 0.3 para Windows x64
+# Atlas 0.4 para Windows x64
 
-Execute Atlas.exe e clique em um disco. Para analisar só uma pasta, use Escolher pasta ou arraste-a até a janela. O Atlas trabalha em modo de leitura, sem instalar serviços. A animação respeita a preferência de efeitos do Windows ao iniciar.
+Execute Atlas.exe e clique em um disco. Para analisar só uma pasta, use Escolher pasta ou arraste-a até a janela. A varredura não altera os arquivos. O tema escuro é o padrão. Clique no sol ou na lua para alternar entre claro e escuro. O aplicativo grava a preferência em `%LOCALAPPDATA%\Atlas\theme.txt`. A animação respeita a preferência de efeitos do Windows ao iniciar.
 
 ## Explorar o mapa
 
 - O tamanho do bloco representa os bytes alocados. A intensidade do azul indica a contagem de arquivos em faixas de 1, 2–9, 10–99, 100–999, 1.000–9.999, 10.000–99.999 e 100.000 ou mais.
 - Clique em uma pasta para revelar o próximo nível no mesmo bloco. Clique no cabeçalho com o nome para recolher. Vários ramos podem ficar abertos. As pastas maiores da raiz já começam expandidas.
 - Use a roda para ampliar no cursor, arraste para deslocar e pressione Esc para ajustar. Blocos pequenos podem acionar ampliação automática. Passe o cursor para ler valores completos.
-- Clique com o botão direito numa pasta para listar o conteúdo. O botão Conteúdo lista a raiz. A lista permite filtrar por nome, copiar o caminho e abrir o Explorador. Um clique em arquivo pede ao Explorador que o localize.
+- Clique com o botão direito numa pasta e escolha **Ver conteúdo** para listar seus itens. O botão Conteúdo lista a raiz. A lista permite filtrar por nome, copiar o caminho e abrir o Explorador. Um clique em arquivo pede ao Explorador que o localize.
 - F5 repete a análise da raiz. Parar preserva a leitura parcial. Nova análise abre a seleção.
-
 - Ctrl+F abre o filtro da pasta exibida na lista. Se a lista estiver fechada, começa pela raiz da análise.
 - Clique no resumo junto à barra de cobertura ou no aviso no rodapé para consultar as falhas registradas. São guardados na memória até 160 exemplos por análise. Clique em um caminho para copiá-lo ou em Copiar lista para copiar os exemplos.
+
+## Remover arquivos e pastas
+
+Clique com o botão direito no arquivo, na pasta ou no título de uma pasta expandida. O menu também funciona na lista **Conteúdo**. Confira o caminho completo e a ação antes de confirmar. Esc ou **Cancelar** fecha a confirmação.
+
+- **Mover para a Lixeira** usa a Lixeira do Windows. O espaço continua ocupado até a remoção definitiva. O Atlas solicita reciclagem e bloqueia uma exclusão direta sinalizada pelo Windows. Se o Windows não confirmar o envio, o Atlas informa a falha. A aplicação não repete o pedido em modo permanente.
+- **Excluir permanentemente** remove o item sem passar pela Lixeira, com confirmação separada. Uma pasta inclui todo o conteúdo atual, inclusive arquivos que não apareceram no mapa. Em caso de erro, a remoção da árvore pode ser parcial.
+- As operações verificam o identificador do item na unidade, o tipo e o caminho. Raízes de volumes, alguns diretórios do sistema, links e caminhos sem identificador válido não estão disponíveis para exclusão. O Atlas não pede elevação.
+- Após uma operação bem-sucedida, o mapa é atualizado automaticamente. O Atlas procura manter os ramos abertos na mesma unidade.
 
 ## Interpretar os números
 
@@ -42,7 +50,9 @@ GetFileInformationByHandleEx, lotes de 64 KiB reutilizados por thread e até 10 
 https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_both_dir_info
 
 
-## Validação local
+O teste de integração da Lixeira é opcional. Execute `cargo test --release --locked --bin Atlas disposable_windows_fixture -- --ignored` para criar itens temporários de teste e exercitar as duas opções. Duas entradas de teste podem ficar na Lixeira. Não há esvaziamento automático.
+
+## Validação local da versão 0.3
 
 Comparação da versão 0.2 com a 0.3 em release, com aquecimento separado e ordem alternada no mesmo PC. Os resultados variam com o disco, a carga e o cache do Windows.
 
