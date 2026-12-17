@@ -1,4 +1,4 @@
-# Atlas 0.8.0-alpha.1
+# Atlas 0.9.0-alpha.1
 
 A live disk map for Windows x64, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
 
@@ -26,6 +26,13 @@ Use Ctrl to toggle results, Shift to select a range, or the arrow keys and Space
 - Live mode is for inspection only. To use single-item removal, turn live mode off and press F5 for a fresh scan. Hard links visible at more than one path count once; Atlas uses handle metadata to verify their allocation.
 - Choose **Density**, **File type** or **Age**. Tile area still represents allocated bytes. The legend and hover information identify categories. Atlas respects the Windows reduced-motion preference at startup and also offers a toolbar control.
 - Native Windows tests use synthetic fixtures. A full Windows 10/11, removable-drive and visual/accessibility matrix has not been completed.
+
+## Local history and duplicate review (preview)
+
+Open **Map layers and live updates** to find **Storage history** and **Duplicate review**. History is off by default. After enabling it, save finished scans and compare only snapshots of the same verified local NTFS root. The panel shows dates, coverage, exact changes in allocated bytes, folder renames and unknown changes when access was lost. Forget individual snapshots, clear all history or switch it off to purge the local history file. Saving enforces six snapshots per root, 24 in total and 30 days of retention. The history under the local app settings contains folder metadata and volume/root identities in plaintext, not file contents. It cannot restore any file. Preview limit: 120,000 folders per snapshot and an overall 32 MiB store. An interrupted or out-of-space history write can leave its metadata unreadable; clear the history and save a new snapshot if that happens. This does not change scanned files.
+
+Start **Find identical files** only when you want to compare file contents. Results require matching logical sizes, a temporary fingerprint and exact byte equality. Review groups or copy their paths. No delete action is available here. Atlas skips changed or inaccessible files, cloud placeholders and additional hard links to the same file. Cancel at any time.
+
 
 ## Optional local cache (preview)
 

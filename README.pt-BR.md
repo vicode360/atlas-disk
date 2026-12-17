@@ -1,4 +1,4 @@
-# Atlas 0.8.0-alpha.1 para Windows x64
+# Atlas 0.9.0-alpha.1 para Windows x64
 
 [Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
 
@@ -70,6 +70,13 @@ Use Ctrl para alternar itens, Shift para selecionar um intervalo, ou setas e Esp
 - O modo ao vivo é só para consulta. Para remover um item, desative o modo ao vivo e pressione F5 para fazer uma nova varredura. Links físicos que aparecem em mais de um caminho contam uma vez; o Atlas usa o arquivo aberto para conferir os bytes alocados.
 - Escolha **Densidade**, **Tipo de arquivo** ou **Idade**. A área dos blocos continua representando bytes alocados. A legenda e as informações ao passar o cursor identificam as categorias. O Atlas respeita a preferência do Windows por menos animações ao iniciar e também oferece um controle na barra.
 - Os testes nativos do Windows usam arquivos sintéticos. A matriz completa de Windows 10/11, discos removíveis e validação visual e de acessibilidade ainda não foi concluída.
+
+## Histórico local e revisão de duplicatas (prévia)
+
+Abra **Camadas e mapa ao vivo** para encontrar **Histórico de uso** e **Revisão de duplicatas**. O histórico começa desativado. Ao ativá-lo, salve análises concluídas e compare retratos da mesma origem NTFS local verificada. O painel mostra data, cobertura, variação exata em bytes alocados, renomeações e resultados desconhecidos quando o acesso foi perdido. É possível apagar um retrato, limpar todo o histórico ou desativá-lo para apagar seu arquivo local. Ao gravar, o Atlas aplica os limites de seis retratos por origem, 24 no total e 30 dias. O histórico guarda metadados de pastas e identidades do volume e da origem sem criptografia. Não guarda conteúdo e não recupera arquivos. Limites da prévia: 120.000 pastas por retrato e 32 MiB no total. Se a gravação do histórico for interrompida ou faltar espaço, os metadados podem ficar ilegíveis. Nesse caso, limpe o histórico e salve um novo retrato. Isso não altera os arquivos analisados.
+
+Inicie **Procurar arquivos idênticos** apenas quando quiser comparar o conteúdo dos arquivos. Os resultados exigem o mesmo tamanho lógico, um hash temporário e igualdade byte a byte. Revise os grupos ou copie os caminhos. Não há opção de excluir. O Atlas ignora arquivos alterados, inacessíveis, disponíveis apenas na nuvem e links físicos extras para o mesmo arquivo. É possível cancelar durante a comparação.
+
 
 ## Cache local opcional (prévia)
 
