@@ -1,8 +1,25 @@
+#[path = "bench/ntfs.rs"]
+mod ntfs;
 #[allow(dead_code)]
 #[path = "../scan.rs"]
 mod scan;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
+    if args.len() == 3 && args[2] == "--ntfs" {
+        if let Err(e) = ntfs::run(std::path::Path::new(&args[1])) {
+            eprintln!("NTFS validation failed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.len() < 3
+        || args[2..]
+            .iter()
+            .any(|s| !matches!(s.parse::<usize>(), Ok(1..=128)))
+    {
+        eprintln!("usage: bench.exe <folder> <threads... | --ntfs>");
+        std::process::exit(2);
+    }
     for arg in &args[2..] {
         let s = scan::Stats::default();
         let tree = scan::Shared::default();

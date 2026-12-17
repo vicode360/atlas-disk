@@ -57,3 +57,7 @@ Use Rust stable with the Windows x64 MSVC toolchain and Windows SDK.
     cargo clippy --locked --release --all-targets -- -D warnings
 
 The default tests simulate the final action. The two ignored removal tests run only on disposable Windows NTFS machines in CI. They recycle and permanently delete their own fixtures and check an external sentinel. See the Windows check for results.
+
+## NTFS benchmark
+
+Build with `cargo build --release --locked --bin bench`. On a synthetic tree, `bench.exe <folder> --ntfs` checks the scanned identities against the [MFT enumeration](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_enum_usn_data), reads the [USN journal](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_usn_journal), refreshes affected branches and compares them with a new full scan. These read-only controls operate on the volume. The benchmark discards unrelated records, prints aggregate metrics only and never requests elevation. `ntfs=fallback` means the regular scan ran without validating the fast path. Use the [measurement protocol](docs/Atlas-0.7-protocolo-de-benchmark.md) before interpreting timings. Atlas.exe keeps the normal scanner.

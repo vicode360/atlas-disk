@@ -71,6 +71,10 @@ jobs:
               throw "Unexpected scan counts for $threads threads."
             }
           }
+      - name: Compare an NTFS change with the reference scan on a disposable runner
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 3
+        run: cargo test --locked --release --bin bench hosted_ntfs_refresh -- --ignored --nocapture
       - name: Reject lockfile drift
         run: git diff --exit-code -- Cargo.lock
 

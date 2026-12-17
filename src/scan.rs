@@ -514,6 +514,21 @@ pub fn reconcile(
             let verified = if read {
                 let mut verified = true;
                 list(path, self.stats, &mut rows, Some(key), &mut verified).ok()?;
+                if !forced && id != ROOT {
+                    // A child's create/rename changes the directory's own
+                    // timestamp. Its row is in the untouched parent, so refresh
+                    // that row too without scanning the other subtrees.
+                    use std::os::windows::fs::MetadataExt;
+                    let handle = identity::attributes(path).ok()?;
+                    if Key::read(&handle).ok()? != key {
+                        return None;
+                    }
+                    let meta = handle.metadata().ok()?;
+                    let (parent, slot) = self.fresh.branches.get(id)?.parent?;
+                    let entry = self.fresh.branches.get_mut(parent)?.nodes.get_mut(slot)?;
+                    entry.modified = meta.last_write_time() as i64;
+                    entry.attributes = meta.file_attributes();
+                }
                 if self.stats.cancel.load(Relaxed) {
                     return None;
                 }
