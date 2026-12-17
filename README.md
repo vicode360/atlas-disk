@@ -1,4 +1,4 @@
-# Atlas 0.5.1
+# Atlas 0.6.0
 
 A live disk map for Windows x64, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
 
