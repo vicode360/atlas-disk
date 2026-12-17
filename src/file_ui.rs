@@ -84,11 +84,7 @@ fn path_card(ui: &mut Ui, t: &Target) {
             });
             ui.add_space(4.);
             let kind = if t.is_dir {
-                format!(
-                    "{}   ·   {}",
-                    tr("Folder", tr("Folder", "Pasta")),
-                    files(t.count)
-                )
+                format!("{}   ·   {}", tr("Folder", "Pasta"), files(t.count))
             } else {
                 tr("File", "Arquivo").into()
             };
@@ -103,6 +99,13 @@ impl FileDialog {
             at: ctx
                 .pointer_interact_pos()
                 .unwrap_or_else(|| ctx.screen_rect().center()),
+        }
+    }
+    pub fn dismiss(&self) -> Next {
+        match self {
+            Self::Error(..) => Next::Refresh(tr("Rescanning.", "Atualizando o mapa.")),
+            Self::Working(..) => Next::Keep,
+            _ => Next::Close,
         }
     }
     fn begin(t: Target, mode: Mode) -> Self {
@@ -196,7 +199,7 @@ impl FileDialog {
                         ui.separator();
                         if row(
                             ui,
-                            tr("Move to Recycle Bin", "Mover para a Lixeira"),
+                            tr("Recycle Bin unavailable", "Lixeira indisponível"),
                             "trash",
                             false,
                         ) {
@@ -218,32 +221,50 @@ impl FileDialog {
                 }
             }
             Self::Confirm(t, mode) => {
-                let erase = *mode == Mode::Erase;
+                if *mode == Mode::Trash {
+                    let mut close = false;
+                    let response = Modal::new(Id::new("recycle_unavailable"))
+                        .frame(
+                            Frame::popup(&ctx.style())
+                                .inner_margin(22)
+                                .corner_radius(12.),
+                        )
+                        .show(ctx, |ui| {
+                            ui.set_width(465.);
+                            ui.heading(tr("Recycle Bin unavailable", "Lixeira indisponível"));
+                            ui.add_space(11.);
+                            path_card(ui, t);
+                            ui.add_space(11.);
+                            ui.label(crate::removal::recycle::unavailable());
+                            ui.add_space(12.);
+                            close = ui.button(tr("Close", "Fechar")).clicked();
+                        });
+                    return if close || response.should_close() {
+                        Next::Close
+                    } else {
+                        Next::Keep
+                    };
+                }
                 let mut cancel = false;
                 let mut confirmed = false;
-                let r=Modal::new(Id::new(("confirm_file",erase)))
+                let r=Modal::new(Id::new("confirm_erase"))
                     .frame(Frame::popup(&ctx.style()).inner_margin(22).corner_radius(12.))
                     .show(ctx,|ui|{
                         ui.set_width(465.);
-                        let title=if erase{tr("Delete permanently?","Excluir permanentemente?")}else{tr("Move to Recycle Bin?","Mover para a Lixeira?")};
-                        ui.label(RichText::new(title).font(font(22.,true)).color(if erase{c.danger}else{c.ink}));
+                        let title=tr("Delete permanently?","Excluir permanentemente?");
+                        ui.label(RichText::new(title).font(font(22.,true)).color(c.danger));
                         ui.add_space(11.);
                         path_card(ui,t);
                         ui.add_space(11.);
                         if t.is_dir{
-                           ui.label(tr("Includes everything in this folder, even items Atlas could not read.","A ação inclui todo o conteúdo atual da pasta, inclusive itens que o Atlas não conseguiu ler."));
+                           ui.label(tr("Includes the scanned contents. Added, missing or replaced entries stop deletion.","Inclui o conteúdo analisado. Entradas novas, ausentes ou substituídas interrompem a exclusão."));
                            ui.add_space(6.);
                         }
-                        let warning=if erase{
-                           tr("This skips the Recycle Bin and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita.")
-                        }else{
-                           tr("You can restore this item from the Recycle Bin. It will still use disk space until removed from the bin.","Você poderá restaurar o item pela Lixeira do Windows. O espaço só será liberado quando ele for excluído de lá.")
-                        };
-                        ui.label(warning);
+                        ui.label(tr("This skips the Recycle Bin and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita."));
                         ui.add_space(17.);
                         ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                           let action=if erase{tr("Delete permanently","Excluir permanentemente")}else{tr("Move to Recycle Bin","Mover para a Lixeira")};
-                           confirmed=button_for(ui,action,erase);
+                           let action=tr("Delete permanently","Excluir permanentemente");
+                           confirmed=button_for(ui,action,true);
                            cancel=ui.add_sized([95.,36.],Button::new(tr("Cancel","Cancelar"))).clicked();
                         });
                     });
@@ -309,23 +330,23 @@ impl FileDialog {
                         ui.label(why.as_str());
                         ui.label(
                             RichText::new(tr(
-                                "Rescan to check the item.",
-                                "Atualize o mapa para conferir o estado atual do item.",
+                                "Closing this message will refresh the map.",
+                                "Ao fechar esta mensagem, o mapa será atualizado.",
                             ))
                             .color(c.sub),
                         );
                         ui.add_space(14.);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button(tr("Close", "Fechar")).clicked() {
-                                next = Next::Close;
-                            }
-                            if ui.button(tr("Rescan", "Atualizar mapa")).clicked() {
+                            if ui
+                                .button(tr("Close and rescan", "Fechar e atualizar"))
+                                .clicked()
+                            {
                                 next = Next::Refresh(tr("Rescanning…", "Atualizando o mapa…"));
                             }
                         });
                     });
                 if r.should_close() {
-                    Next::Close
+                    self.dismiss()
                 } else {
                     next
                 }
@@ -376,6 +397,24 @@ mod tests {
         result
     }
     #[test]
+    fn interrupted_worker_or_error_is_refreshed_on_dismissal() {
+        let ctx = Context::default();
+        fonts(&ctx);
+        for disconnect in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            if !disconnect {
+                tx.send(Err("synthetic failure".into())).unwrap();
+            }
+            drop(tx);
+            let mut working = FileDialog::Working(rx, Target::default(), Mode::Erase);
+            assert!(matches!(working.dismiss(), Next::Keep));
+            let Next::Replace(error) = render(&ctx, &mut working, vec![]) else {
+                panic!("expected interruption report");
+            };
+            assert!(matches!(error.dismiss(), Next::Refresh(_)));
+        }
+    }
+    #[test]
     fn menu_routes_separately_and_escape_cancels_both() {
         for (dir, y, mode) in [
             (1, 200., Mode::Trash),
@@ -391,6 +430,7 @@ mod tests {
                 is_dir: dir != 0,
                 size: 1024,
                 count: 1,
+                tree: Default::default(),
             };
             let mut d = FileDialog::Menu {
                 item: t,

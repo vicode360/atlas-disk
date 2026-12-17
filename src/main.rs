@@ -64,7 +64,7 @@ impl Drop for Job {
     }
 }
 impl Job {
-    fn begin(drive: Drive) -> Self {
+    fn begin(drive: Drive, previous: Option<identity::Anchor>) -> Self {
         let stats = Arc::new(Stats::default());
         let data = Arc::new(Shared::default());
         let (tx, rx) = mpsc::channel();
@@ -76,7 +76,15 @@ impl Job {
             let threads = std::thread::available_parallelism()
                 .map_or(6, usize::from)
                 .min(10);
-            scan(&path, &s, threads, &tree);
+            if let Some(previous) = previous {
+                // A path may now be another volume. A failed guarded refresh
+                // leaves an error state; it does not start a fresh scan.
+                if !scan_bound(&path, &s, threads, &tree, Some(&previous)) {
+                    return;
+                }
+            } else {
+                scan(&path, &s, threads, &tree);
+            }
             let _ = tx.send(start.elapsed().as_secs_f64());
         });
         Self {
@@ -461,8 +469,11 @@ impl Listing {
                                 ui.painter().rect_filled(r, 4., c.hover);
                             }
                             if rs.secondary_clicked() {
-                                *menu =
-                                    Some(ItemDialog::menu(Target::from_entry(path, n), n.dir, ctx));
+                                *menu = Some(ItemDialog::menu(
+                                    Target::from_entry(path, n, &job.data),
+                                    n.dir,
+                                    ctx,
+                                ));
                             }
                             if rs.clicked() {
                                 if n.dir > 0 {
@@ -544,7 +555,7 @@ impl Atlas {
             motion,
         }
     }
-    fn start(&mut self, d: Drive, ctx: &Context) {
+    fn start(&mut self, d: Drive, ctx: &Context, previous: Option<identity::Anchor>) {
         if self.job.is_none() {
             let monitor = ctx.input(|i| i.viewport().monitor_size.unwrap_or(vec2(1400., 900.)));
             let size = (monitor * 0.86)
@@ -570,7 +581,7 @@ impl Atlas {
         } else {
             d
         };
-        let mut next = Job::begin(drive);
+        let mut next = Job::begin(drive, previous);
         if let Some(prev) = &self.job {
             if prev.drive.path == next.drive.path {
                 if let Ok(tree) = prev.data.read() {
@@ -933,8 +944,11 @@ impl Atlas {
                     let t = j.data.read().unwrap();
                     if let Some(n) = t.branches.get(d).and_then(|b| b.nodes.get(slot)) {
                         let parent = path_of(&t, &j.drive.path, d);
-                        self.action =
-                            Some(ItemDialog::menu(Target::from_entry(&parent, n), n.dir, ctx));
+                        self.action = Some(ItemDialog::menu(
+                            Target::from_entry(&parent, n, &j.data),
+                            n.dir,
+                            ctx,
+                        ));
                     }
                 }
                 Action::List(d) => {
@@ -970,6 +984,7 @@ impl Atlas {
     fn render(&mut self, ctx: &Context) {
         let c = colors(ctx.style().visuals.dark_mode);
         let mut start = None;
+        let mut previous = None;
         let escape =
             self.action.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         if let Some(j) = &mut self.job {
@@ -999,7 +1014,7 @@ impl Atlas {
         if let Some(action) = &mut self.action {
             start = None;
             let next = if escape && !matches!(action, ItemDialog::Working(..)) {
-                Next::Close
+                action.dismiss()
             } else {
                 action.show(ctx)
             };
@@ -1016,7 +1031,19 @@ impl Atlas {
                 }
                 Next::Refresh(msg) => {
                     self.notice = Some((msg, Instant::now()));
-                    start = self.job.as_ref().map(|j| j.drive.clone());
+                    previous = self
+                        .job
+                        .as_ref()
+                        .and_then(|job| job.data.read().ok()?.anchor.clone());
+                    if previous.is_some() {
+                        start = self.job.as_ref().map(|j| j.drive.clone());
+                    } else {
+                        self.job = None;
+                        self.list = None;
+                        self.notice = None;
+                        self.picking = true;
+                        self.drives = drives();
+                    }
                 }
                 Next::Replace(d) => self.action = Some(d),
                 Next::Close | Next::Keep => {}
@@ -1026,7 +1053,7 @@ impl Atlas {
             file_ui::notice(ctx, msg, when);
         }
         if let Some(d) = start {
-            self.start(d, ctx);
+            self.start(d, ctx, previous);
         }
     }
 }

@@ -1,379 +1,352 @@
-use crate::lang::tr;
-use crate::scan::Node;
+use crate::{
+    lang::tr,
+    scan::{
+        identity::{Anchor, Key},
+        Node, Shared, Tree, ROOT,
+    },
+};
 use std::{
-    fs::{self, OpenOptions},
-    os::windows::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
-    },
-    path::{Component, Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    fs::{self, File, OpenOptions},
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    path::{Component, Path, PathBuf, Prefix},
+    sync::Arc,
 };
-use windows::{
-    core::{implement, Ref, HRESULT, PCWSTR},
-    Win32::{Foundation::E_ABORT, System::Com::*, UI::Shell::*},
-};
-use windows_core::Result as ComResult;
 use windows_sys::Win32::Storage::FileSystem::*;
+pub mod recycle;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Trash,
     Erase,
 }
-#[derive(Clone, Debug)]
+
+#[derive(Clone, Default)]
 pub struct Target {
     pub path: PathBuf,
     pub id: u64,
     pub is_dir: bool,
     pub size: u64,
     pub count: u64,
+    // Keep the actual scan behind this menu, not the current path or a later
+    // scan. A menu selection never initiates an I/O operation on the UI thread.
+    pub tree: Arc<Shared>,
 }
+
+fn changed() -> String {
+    tr(
+        "Atlas could not verify the item or its location. Check the refreshed map.",
+        "O Atlas não conseguiu confirmar o item ou sua localização. Confira o mapa atualizado.",
+    )
+    .into()
+}
+
+fn validate_path(path: &Path) -> Result<(), String> {
+    let mut components = path.components();
+    if !matches!(components.next(),Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        || components.next() != Some(Component::RootDir)
+    {
+        return Err(changed());
+    }
+    let text = path.to_str().ok_or_else(changed)?;
+    // Do not let DOS normalization reinterpret a name at the Shell boundary.
+    for name in text.get(3..).ok_or_else(changed)?.split('\\') {
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_uppercase();
+        let device = matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || ["COM", "LPT"].iter().any(|p| {
+            stem.strip_prefix(p).is_some_and(|s| {
+                s.chars().count() == 1
+                    && s.contains([
+                        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '¹', '²', '³',
+                    ])
+            })
+        });
+        if name.is_empty()
+            || name.ends_with([' ', '.'])
+            || name.contains(['/', ':', '*', '?', '"', '<', '>', '|'])
+            || name.chars().any(char::is_control)
+            || device
+        {
+            return Err(changed());
+        }
+    }
+    let first = components
+        .next()
+        .and_then(|c| c.as_os_str().to_str())
+        .ok_or_else(changed)?;
+    if [
+        "Windows",
+        "Program Files",
+        "Program Files (x86)",
+        "ProgramData",
+        "System Volume Information",
+        "Recovery",
+        "Boot",
+        "EFI",
+        "PerfLogs",
+        "pagefile.sys",
+        "hiberfil.sys",
+        "swapfile.sys",
+        "bootmgr",
+    ]
+    .iter()
+    .any(|s| first.eq_ignore_ascii_case(s))
+        || first.starts_with('$')
+        || first.eq_ignore_ascii_case("Users") && components.count() < 2
+    {
+        return Err(tr(
+            "Protected system or profile folder.",
+            "Pasta do sistema ou de perfil protegida.",
+        )
+        .into());
+    }
+    let exe = std::env::current_exe().map_err(|_| changed())?;
+    if exe
+        .ancestors()
+        .any(|p| p.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
+    {
+        return Err(tr(
+            "Atlas is running from this location.",
+            "O Atlas está sendo executado neste local.",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+struct Pin {
+    file: File,
+    key: Key,
+    path: PathBuf,
+}
+
+impl Pin {
+    fn acquire(anchor: &Anchor, path: &Path, key: Key, erase: bool) -> Result<Self, String> {
+        // Deny delete sharing (rename included). Do not follow a reparse
+        // point at the final component. Each ancestor is already pinned.
+        let file = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES | FILE_READ_DATA | if erase { DELETE } else { 0 })
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .map_err(|e| format!("{} {e}", changed()))?;
+        let pin = Self {
+            file,
+            key,
+            path: path.to_owned(),
+        };
+        pin.verify(anchor)?;
+        Ok(pin)
+    }
+    fn verify(&self, anchor: &Anchor) -> Result<(), String> {
+        if self.key.volume != anchor.chain[0].volume
+            || Key::read(&self.file).ok() != Some(self.key)
+            || !anchor.matches(&self.path, &self.file)
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+    fn erase(self, anchor: &Anchor) -> Result<(), String> {
+        self.verify(anchor)?;
+        // SAFETY: the same open, non-share-delete handle just verified above
+        // is used to set disposition. There is no second path-based delete.
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+        if unsafe {
+            SetFileInformationByHandle(
+                self.file.as_raw_handle(),
+                FileDispositionInfo,
+                std::ptr::from_ref(&disposition).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        drop(self.file);
+        if !matches!(self.path.try_exists(), Ok(false)) {
+            return Err(tr(
+                "Windows did not confirm removal.",
+                "O Windows não confirmou a exclusão.",
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
+fn child_key(anchor: &Anchor, node: &Node) -> Key {
+    Key {
+        volume: anchor.chain[0].volume,
+        id: node.identity,
+        directory: node.dir != 0,
+    }
+}
+
+fn verify_children(path: &Path, nodes: &[Node]) -> Result<(), String> {
+    let mut expected: std::collections::HashSet<&str> =
+        nodes.iter().map(|n| n.name.as_ref()).collect();
+    if expected.len() != nodes.len() {
+        return Err(changed());
+    }
+    for entry in fs::read_dir(path).map_err(|_| changed())? {
+        let name = entry.map_err(|_| changed())?.file_name();
+        if !expected.remove(name.to_str().ok_or_else(changed)?) {
+            return Err(changed());
+        }
+    }
+    if !expected.is_empty() {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+// Preflight the full subtree before the first change. On the second pass
+// walk only the scanned entries (never a newly discovered name), opening
+// and checking each child again. A later addition makes the OS reject the
+// final nonempty directory disposition rather than deleting that addition.
+fn walk(
+    tree: &Tree,
+    anchor: &Anchor,
+    current: Pin,
+    dir: usize,
+    erase: bool,
+    commit: &mut dyn FnMut(Pin, &Anchor) -> Result<(), String>,
+) -> Result<(), String> {
+    if dir != 0 {
+        let branch = tree.branches.get(dir).ok_or_else(changed)?;
+        if !branch.fully_enumerated {
+            return Err(changed());
+        }
+        let children = &branch.nodes;
+        verify_children(&current.path, children)?;
+        for child in children {
+            let path = current.path.join(child.name.as_ref());
+            validate_path(&path)?;
+            let pin = Pin::acquire(anchor, &path, child_key(anchor, child), erase)?;
+            walk(tree, anchor, pin, child.dir, erase, commit)?;
+        }
+    }
+    if erase {
+        commit(current, anchor)?;
+    }
+    Ok(())
+}
+
 impl Target {
-    pub fn from_entry(parent: &Path, n: &Node) -> Self {
+    pub fn from_entry(parent: &Path, n: &Node, tree: &Arc<Shared>) -> Self {
         Self {
             path: parent.join(&*n.name),
             id: n.identity,
             is_dir: n.dir != 0,
             size: n.size,
             count: n.files,
+            tree: tree.clone(),
         }
     }
-    fn check(&self) -> Result<(), String> {
-        let path = &self.path;
-        if self.id == 0
-            || !path.is_absolute()
-            || path.file_name().is_none()
-            || path.parent().is_none()
-        {
-            return Err(tr(
-                "Select a file or folder on the map.",
-                "Selecione um arquivo ou uma pasta dentro do mapa.",
-            )
-            .into());
-        }
-        let comps: Vec<_> = path.components().collect();
-        if !matches!(comps.first(),Some(Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
-        {
-            return Err(tr(
-                "Deletion is available on local drives only.",
-                "A exclusão pelo Atlas está disponível em unidades locais.",
-            )
-            .into());
-        }
-        if comps.iter().skip(2).any(|part| match part {
-            Component::Normal(s) => {
-                let x = s.to_string_lossy();
-                x.ends_with([' ', '.']) || x.contains(':')
-            }
-            _ => true,
-        }) {
-            return Err(tr("Invalid path.", "Caminho inválido para a operação.").into());
-        }
-        if comps.len() <= 3
-            && [
-                "$Recycle.Bin",
-                "Users",
-                "Program Files",
-                "Program Files (x86)",
-                "ProgramData",
-                "Windows",
-                "System Volume Information",
-            ]
-            .iter()
-            .any(|s| path.file_name().unwrap().eq_ignore_ascii_case(s))
-        {
-            return Err(tr("Protected system folder.", "Pasta do sistema protegida.").into());
-        }
-        if std::env::current_exe().is_ok_and(|exe| exe.starts_with(path)) {
-            return Err(tr(
-                "Atlas is running from this location.",
-                "O Atlas está sendo executado neste local.",
-            )
-            .into());
-        }
-        for dir in path.ancestors().skip(1) {
-            let m = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
-            if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                return Err(tr("The path contains a link or reparse point. Rescan the drive.","Um dos diretórios do caminho é um link ou ponto de reanálise. Atualize o mapa.").into());
-            }
-        }
-        let (id, folder) = identity(path).map_err(|e| e.to_string())?;
-        if id != self.id || folder != self.is_dir {
-            return Err(tr(
-                "The item changed since the last scan. Rescan and try again.",
-                "O item mudou desde a leitura. Atualize o mapa antes de tentar novamente.",
-            )
-            .into());
-        }
-        Ok(())
-    }
+
     pub fn apply(&self, mode: Mode) -> Result<(), String> {
-        self.check()?;
         match mode {
-            Mode::Erase => if self.is_dir {
-                fs::remove_dir_all(&self.path)
-            } else {
-                fs::remove_file(&self.path)
+            Mode::Trash => Err(recycle::unavailable().into()),
+            Mode::Erase => self.execute(Pin::erase),
+        }
+    }
+
+    fn execute(
+        &self,
+        mut commit: impl FnMut(Pin, &Anchor) -> Result<(), String>,
+    ) -> Result<(), String> {
+        validate_path(&self.path)?;
+        let tree = self.tree.read().map_err(|_| changed())?;
+        if !tree.complete {
+            return Err(tr(
+                "Complete the scan before removing items.",
+                "Conclua a análise antes de remover itens.",
+            )
+            .into());
+        }
+        let anchor = tree.anchor.as_ref().ok_or_else(|| {
+            tr(
+                "Removal requires a verified local fixed NTFS drive.",
+                "A remoção exige uma unidade NTFS local fixa e verificada.",
+            )
+            .to_owned()
+        })?;
+        let relative = self
+            .path
+            .strip_prefix(&anchor.base)
+            .map_err(|_| changed())?;
+        let mut parents = Vec::new();
+        let bases: Vec<_> = anchor.base.ancestors().collect();
+        if bases.len() != anchor.chain.len() {
+            return Err(changed());
+        }
+        for (p, key) in bases.into_iter().rev().zip(&anchor.chain) {
+            parents.push(Pin::acquire(anchor, p, *key, false)?);
+        }
+        let mut dir = ROOT;
+        let mut path = anchor.base.clone();
+        let mut components = relative.components().peekable();
+        while let Some(Component::Normal(name)) = components.next() {
+            let node = tree
+                .branches
+                .get(dir)
+                .and_then(|b| b.nodes.iter().find(|n| name == n.name.as_ref()))
+                .ok_or_else(changed)?;
+            path.push(name);
+            let key = child_key(anchor, node);
+            if components.peek().is_some() {
+                if !key.directory {
+                    return Err(changed());
+                }
+                parents.push(Pin::acquire(anchor, &path, key, false)?);
+                dir = node.dir;
+                continue;
             }
-            .map_err(|e| e.to_string()),
-            Mode::Trash => recycle(&self.path),
+            if self.id != key.id
+                || self.is_dir != key.directory
+                || self.path != path
+                || self.count != node.files
+                || self.size != node.size
+            {
+                return Err(changed());
+            }
+            let pin = Pin::acquire(anchor, &path, key, false)?;
+            walk(&tree, anchor, pin, node.dir, false, &mut commit)?;
+            for p in &parents {
+                p.verify(anchor)?;
+            }
+            let pin = Pin::acquire(anchor, &path, key, true)?;
+            let mut removed = 0;
+            return walk(&tree, anchor, pin, node.dir, true, &mut |p, a| {
+                commit(p, a)?;
+                removed += 1;
+                Ok(())
+            })
+            .map_err(|e| partial(removed, e));
         }
-    }
-}
-fn identity(path: &Path) -> std::io::Result<(u64, bool)> {
-    let f = OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
-    let mut i = BY_HANDLE_FILE_INFORMATION::default();
-    if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut i) } == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if i.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(std::io::Error::other(tr(
-            "The item is now a link or reparse point.",
-            "O item agora é um link ou ponto de reanálise.",
-        )));
-    }
-    Ok((
-        ((i.nFileIndexHigh as u64) << 32) | i.nFileIndexLow as u64,
-        i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0,
-    ))
-}
-fn allowed(flags: u32) -> bool {
-    flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 != 0
-}
-#[derive(Default)]
-struct Report {
-    denied: AtomicBool,
-    recycled: AtomicBool,
-}
-#[implement(IFileOperationProgressSink)]
-struct RecycleGuard(Arc<Report>);
-impl IFileOperationProgressSink_Impl for RecycleGuard_Impl {
-    fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> ComResult<()> {
-        // Veto an irreversible shell fallback. Erase has its own confirmation flow.
-        if !allowed(flags) {
-            self.0.denied.store(true, Ordering::Relaxed);
-            return Err(E_ABORT.into());
-        }
-        Ok(())
-    }
-    fn PostDeleteItem(
-        &self,
-        _: u32,
-        _: Ref<IShellItem>,
-        hr: HRESULT,
-        new_item: Ref<IShellItem>,
-    ) -> ComResult<()> {
-        if hr.is_ok() && new_item.is_some() {
-            self.0.recycled.store(true, Ordering::Relaxed);
-        }
-        Ok(())
-    }
-    fn StartOperations(&self) -> ComResult<()> {
-        Ok(())
-    }
-    fn FinishOperations(&self, _: HRESULT) -> ComResult<()> {
-        Ok(())
-    }
-    fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> ComResult<()> {
-        Ok(())
-    }
-    fn PostRenameItem(
-        &self,
-        _: u32,
-        _: Ref<IShellItem>,
-        _: &PCWSTR,
-        _: HRESULT,
-        _: Ref<IShellItem>,
-    ) -> ComResult<()> {
-        Ok(())
-    }
-    fn PreMoveItem(
-        &self,
-        _: u32,
-        _: Ref<IShellItem>,
-        _: Ref<IShellItem>,
-        _: &PCWSTR,
-    ) -> ComResult<()> {
-        Ok(())
-    }
-    fn PostMoveItem(
-        &self,
-        _: u32,
-        _: Ref<IShellItem>,
-        _: Ref<IShellItem>,
-        _: &PCWSTR,
-        _: HRESULT,
-        _: Ref<IShellItem>,
-    ) -> ComResult<()> {
-        Ok(())
-    }
-    fn PreCopyItem(
-        &self,
-        _: u32,
-        _: Ref<IShellItem>,
-        _: Ref<IShellItem>,
-        _: &PCWSTR,
-    ) -> ComResult<()> {
-        Ok(())
-    }
-    fn PostCopyItem(
-        &self,
-        _: u32,
-        _: Ref<IShellItem>,
-        _: Ref<IShellItem>,
-        _: &PCWSTR,
-        _: HRESULT,
-        _: Ref<IShellItem>,
-    ) -> ComResult<()> {
-        Ok(())
-    }
-    fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> ComResult<()> {
-        Ok(())
-    }
-    fn PostNewItem(
-        &self,
-        _: u32,
-        _: Ref<IShellItem>,
-        _: &PCWSTR,
-        _: &PCWSTR,
-        _: u32,
-        _: HRESULT,
-        _: Ref<IShellItem>,
-    ) -> ComResult<()> {
-        Ok(())
-    }
-    fn UpdateProgress(&self, _: u32, _: u32) -> ComResult<()> {
-        Ok(())
-    }
-    fn ResetTimer(&self) -> ComResult<()> {
-        Ok(())
-    }
-    fn PauseTimer(&self) -> ComResult<()> {
-        Ok(())
-    }
-    fn ResumeTimer(&self) -> ComResult<()> {
-        Ok(())
-    }
-}
-struct Apartment;
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        unsafe { CoUninitialize() }
-    }
-}
-fn recycle(path: &Path) -> Result<(), String> {
-    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-    let report = Arc::new(Report::default());
-    let result = (|| -> ComResult<bool> {
-        // COM is initialized on the dedicated operation thread and all interfaces
-        // are released before the apartment.
-        unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-            let _apt = Apartment;
-            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
-            op.SetOperationFlags(
-                FOF_ALLOWUNDO
-                    | FOFX_RECYCLEONDELETE
-                    | FOF_NOERRORUI
-                    | FOFX_EARLYFAILURE
-                    | FOF_SILENT
-                    | FOF_NOCONFIRMATION
-                    | FOF_WANTNUKEWARNING,
-            )?;
-            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None)?;
-            let guard: IFileOperationProgressSink = RecycleGuard(report.clone()).into();
-            let cookie = op.Advise(&guard)?;
-            op.DeleteItem(&item, None)?;
-            let res = op.PerformOperations();
-            let aborted = op.GetAnyOperationsAborted()?;
-            op.Unadvise(cookie)?;
-            res?;
-            Ok(!aborted.as_bool())
-        }
-    })();
-    if report.denied.load(Ordering::Relaxed) {
-        return Err(tr(
-            "Windows could not recycle this item. Permanent deletion was blocked.",
-            "O Windows não ofereceu a Lixeira para este item. A exclusão direta foi bloqueada.",
-        )
-        .into());
-    }
-    let done = result.map_err(|e| e.to_string())?;
-    if done && report.recycled.load(Ordering::Relaxed) && matches!(path.try_exists(), Ok(false)) {
-        Ok(())
-    } else {
-        Err(tr("Windows did not confirm the move. Check the item and Recycle Bin capacity.","O Windows não confirmou o envio à Lixeira. Verifique o item e o espaço disponível na Lixeira.").into())
+        Err(changed())
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::scan::{scan, Shared, Stats, ROOT};
-    #[test]
-    fn recycle_fallback_is_vetoed() {
-        assert!(!allowed(0));
-        assert!(allowed(0x80));
-        assert!(!allowed(0x100));
+fn partial(removed: usize, reason: String) -> String {
+    if removed == 0 {
+        return reason;
     }
-    #[test]
-    fn cannot_target_volume() {
-        let t = Target {
-            path: PathBuf::from("C:\\"),
-            id: 1,
-            is_dir: true,
-            count: 0,
-            size: 0,
-        };
-        assert!(t.check().is_err());
-    }
-    #[test]
-    #[ignore = "creates isolated disposable fixtures and exercises Windows Recycle Bin"]
-    fn disposable_windows_fixture() {
-        let dir = std::env::current_dir().unwrap().join(format!(
-            "atlas-check-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&dir).unwrap();
-        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        for mode in [Mode::Trash, Mode::Erase] {
-            for folder in [false, true] {
-                let path = dir.join(format!("{name}-ação-{mode:?}-{folder}"));
-                if folder {
-                    fs::create_dir(&path).unwrap();
-                    fs::write(path.join("sample.txt"), b"Atlas test").unwrap();
-                } else {
-                    fs::write(&path, b"Atlas test").unwrap();
-                }
-                let data = Shared::default();
-                scan(&dir, &Stats::default(), 1, &data);
-                let t = data.read().unwrap();
-                let v = &t.branches[ROOT].nodes;
-                assert_eq!(v.len(), 1);
-                let target = Target::from_entry(&dir, &v[0]);
-                assert_eq!(target.path, path);
-                assert_eq!(target.is_dir, folder);
-                let mut wrong = target.clone();
-                wrong.id ^= 1;
-                assert!(wrong.check().is_err());
-                assert!(path.exists());
-                println!("checking {mode:?} folder={folder}");
-                let result = target.apply(mode);
-                assert!(result.is_ok(), "{result:?}, exists={:?}", path.try_exists());
-                assert!(!path.try_exists().unwrap());
-            }
-        }
-        fs::remove_dir(dir).unwrap();
-    }
+    format!(
+        "{} {removed}. {reason}",
+        tr(
+            "Deletion stopped. Entries already removed:",
+            "Exclusão interrompida. Itens já removidos:"
+        )
+    )
 }
+
+#[cfg(test)]
+mod tests;

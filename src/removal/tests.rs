@@ -1,0 +1,243 @@
+use super::*;
+use crate::scan::{identity::attributes, scan, Stats};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Every fixture is a fresh, non-shared directory in the test checkout.
+/// The normal suite never asks Windows to erase or recycle any target.
+struct Fixture {
+    dir: PathBuf,
+    id: Key,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::current_dir().unwrap().join(format!(
+            "atlas-check-{}-{nonce}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let id = Key::read(&attributes(&dir).unwrap()).unwrap();
+        fs::create_dir(dir.join("data")).unwrap();
+        fs::write(dir.join("outside.txt"), b"outside").unwrap();
+        Self { dir, id }
+    }
+    fn base(&self) -> PathBuf {
+        self.dir.join("data")
+    }
+    fn item(&self) -> PathBuf {
+        self.base().join("ação.txt")
+    }
+    fn select(&self) -> Target {
+        let tree = Arc::new(Shared::default());
+        scan(&self.base(), &Stats::default(), 2, &tree);
+        let read = tree.read().unwrap();
+        assert!(read.anchor.is_some() && read.complete);
+        let nodes = &read.branches[ROOT].nodes;
+        assert_eq!(nodes.len(), 1);
+        Target::from_entry(&self.base(), &nodes[0], &tree)
+    }
+    fn file(&self) -> Target {
+        fs::write(self.item(), b"original").unwrap();
+        self.select()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        let root = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let resolved = fs::canonicalize(&self.dir).unwrap();
+        assert_eq!(resolved.parent(), Some(root.as_path()));
+        assert!(resolved
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("atlas-check-"));
+        assert_eq!(Key::read(&attributes(&self.dir).unwrap()).unwrap(), self.id);
+        assert_eq!(fs::read(self.dir.join("outside.txt")).unwrap(), b"outside");
+        fs::remove_dir_all(&self.dir).unwrap();
+    }
+}
+
+fn must_block(target: &Target) {
+    let result = target.execute(|_, _| panic!("a changed or unsupported item reached disposal"));
+    assert!(result.is_err());
+}
+
+#[test]
+fn roots_ambiguous_names_and_protected_descendants_are_blocked() {
+    for path in [
+        r"C:\",
+        r"\\server\share\data",
+        r"\\?\C:\data",
+        r"C:\Windows\Temp\a",
+        r"C:\SYSTEM VOLUME INFORMATION\a",
+        r"C:\Users",
+        r"C:\Users\Guest",
+        r"C:\Program Files\thing",
+        r"C:\$Recycle.Bin\item",
+        r"C:\x\CON.txt",
+        r"C:\x\NUL",
+        r"C:\..\a",
+        r"C:\a\b. ",
+        r"C:\x\file:stream",
+        r"C:\x\.\f",
+    ] {
+        assert!(validate_path(Path::new(path)).is_err(), "{path}");
+    }
+    assert!(validate_path(Path::new(r"C:\Users\Example\Downloads\sample.bin")).is_ok());
+}
+
+#[test]
+fn expected_file_reaches_exact_handle_without_mutating_it() {
+    let f = Fixture::new();
+    let target = f.file();
+    let mut seen = 0;
+    target
+        .execute(|pin, anchor| {
+            pin.verify(anchor)?;
+            assert_eq!(pin.path, f.item());
+            assert_eq!(pin.key.id, target.id);
+            assert!(!pin.key.directory);
+            seen += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(seen, 1);
+    assert_eq!(fs::read(f.item()).unwrap(), b"original");
+}
+
+#[test]
+fn changed_file_at_confirmation_keeps_replacement_and_original() {
+    let f = Fixture::new();
+    let target = f.file();
+    let original = f.dir.join("original.txt");
+    fs::rename(f.item(), &original).unwrap();
+    fs::write(f.item(), b"replacement").unwrap();
+    must_block(&target);
+    assert_eq!(fs::read(f.item()).unwrap(), b"replacement");
+    assert_eq!(fs::read(original).unwrap(), b"original");
+}
+
+#[test]
+fn different_volume_wrong_kind_or_incomplete_scan_cannot_commit() {
+    let f = Fixture::new();
+    let mut target = f.file();
+    target.is_dir = true;
+    must_block(&target);
+    target.is_dir = false;
+    target.tree.write().unwrap().complete = false;
+    must_block(&target);
+    {
+        let mut tree = target.tree.write().unwrap();
+        tree.complete = true;
+        for key in &mut tree.anchor.as_mut().unwrap().chain {
+            key.volume ^= 1;
+        }
+    }
+    must_block(&target);
+    target.tree.write().unwrap().anchor = None;
+    must_block(&target);
+}
+
+#[test]
+fn different_ancestor_even_with_matching_leaf_hard_link_is_blocked() {
+    let f = Fixture::new();
+    let target = f.file();
+    let original = f.dir.join("old");
+    fs::rename(f.base(), &original).unwrap();
+    fs::create_dir(f.base()).unwrap();
+    fs::hard_link(original.join("ação.txt"), f.item()).unwrap();
+    assert_eq!(
+        Key::read(&attributes(&f.item()).unwrap()).unwrap().id,
+        target.id
+    );
+    must_block(&target);
+}
+
+#[test]
+fn junction_instead_of_ancestor_is_blocked() {
+    let f = Fixture::new();
+    let target = f.file();
+    let original = f.dir.join("original");
+    fs::rename(f.base(), &original).unwrap();
+    let status=std::process::Command::new("powershell.exe")
+        .args(["-NoProfile","-NonInteractive","-Command",
+           "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:ATLAS_NEW_LINK -Target $env:ATLAS_ORIGINAL | Out-Null"])
+        .env("ATLAS_NEW_LINK",f.base()).env("ATLAS_ORIGINAL",&original)
+        .status().unwrap();
+    assert!(status.success());
+    must_block(&target);
+    assert_eq!(fs::read(original.join("ação.txt")).unwrap(), b"original");
+    // Remove the synthetic junction entry itself, never traverse it.
+    fs::remove_dir(f.base()).unwrap();
+}
+
+#[test]
+fn changed_or_unverified_folder_is_not_partially_started() {
+    let f = Fixture::new();
+    let folder = f.base().join("folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("before.txt"), b"before").unwrap();
+    let selected = f.select();
+    fs::write(folder.join("new.txt"), b"new").unwrap();
+    must_block(&selected);
+    assert_eq!(fs::read(folder.join("before.txt")).unwrap(), b"before");
+    let incomplete = f.select();
+    let branch = incomplete.tree.read().unwrap().branches[ROOT].nodes[0].dir;
+    incomplete.tree.write().unwrap().branches[branch].fully_enumerated = false;
+    must_block(&incomplete);
+}
+
+#[test]
+fn partial_result_counts_only_committed_children_and_stops() {
+    let f = Fixture::new();
+    let folder = f.base().join("folder");
+    fs::create_dir(&folder).unwrap();
+    for name in ["a", "b", "c"] {
+        fs::write(folder.join(name), b"data").unwrap();
+    }
+    let selected = f.select();
+    let mut visits = 0;
+    let result = selected.execute(|pin, _| {
+        visits += 1;
+        assert!(!pin.key.directory);
+        if visits == 2 {
+            return Err("synthetic failure".into());
+        }
+        Ok(())
+    });
+    let err = result.unwrap_err();
+    assert!(err.contains("1. synthetic failure"), "{err}");
+    assert_eq!(visits, 2);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+}
+
+#[test]
+fn recycle_is_rejected_before_windows_can_remove_anything() {
+    let f = Fixture::new();
+    let t = f.file();
+    assert_eq!(t.apply(Mode::Trash).unwrap_err(), recycle::unavailable());
+    assert_eq!(fs::read(f.item()).unwrap(), b"original");
+}
+
+#[test]
+#[ignore = "Run only on disposable NTFS VM: actually erases synthetic files and directories"]
+fn disposable_windows_fixture() {
+    let f = Fixture::new();
+    f.file().apply(Mode::Erase).unwrap();
+    assert!(!f.item().try_exists().unwrap());
+    let folder = f.base().join("folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("child.txt"), b"fixture").unwrap();
+    f.select().apply(Mode::Erase).unwrap();
+    assert!(!folder.try_exists().unwrap());
+}
