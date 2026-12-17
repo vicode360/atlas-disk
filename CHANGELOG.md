@@ -1,5 +1,9 @@
 # Atlas changelog
 
+## 1.0.0-beta.3
+
+- Empty the scanned contents of your Recycle Bin on one drive from its folder or your account folder. Check every selected file and folder for locks before starting. Keep Windows containers, unrelated files and other accounts intact.
+
 ## 1.0.0-beta.2
 
 - Support permanent removal of individual recycled items, including orphaned data, and user-accessible game directories under Program Files.

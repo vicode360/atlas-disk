@@ -293,11 +293,18 @@ impl Target {
         }
     }
 
+    pub fn bin_container(&self) -> bool {
+        self.is_dir && bin::container(&self.path)
+    }
+
     pub fn in_bin(&self) -> bool {
         bin::inside(&self.path)
     }
 
     pub fn apply(&self, mode: Mode) -> Result<(), String> {
+        if mode == Mode::Erase && self.bin_container() {
+            return bin::empty(self);
+        }
         self.run(mode, Pin::erase)
     }
 
@@ -318,7 +325,7 @@ impl Target {
         use std::sync::atomic::Ordering::Relaxed;
         self.progress.can_retry.store(false, Relaxed);
         let mut journal = fastdelete::Journal::new(self.progress.clone());
-        let result = self.checked(mode, &mut journal, &commit);
+        let result = self.checked(mode, &mut journal, Some(&commit));
         let removed = journal.count();
         if removed > 0 {
             let mut tree = self.tree.write().map_err(|_| changed())?;
@@ -333,7 +340,7 @@ impl Target {
         &self,
         mode: Mode,
         journal: &mut fastdelete::Journal,
-        commit: &(dyn Fn(Pin, &Anchor) -> Result<(), String> + Sync),
+        commit: Option<&fastdelete::Commit<'_>>,
     ) -> Result<(), String> {
         validate_path(&self.path)?;
         let record = bin::record_name(&self.path, mode)?;
@@ -396,6 +403,9 @@ impl Target {
                 p.verify(anchor)?;
             }
             if mode == Mode::Trash {
+                if commit.is_none() {
+                    return Err(changed());
+                }
                 verify_recycle(&tree, anchor, &pin, node.dir)?;
                 recycle::send(pin, anchor)?;
                 journal.root = true;
@@ -404,7 +414,7 @@ impl Target {
             let record =
                 bin::pin_record(self, record.as_deref(), &tree.branches[dir].nodes, anchor)?;
             fastdelete::delete(&tree, anchor, pin, node.dir, journal, commit)?;
-            if let Some(record) = record {
+            if let (Some(record), Some(commit)) = (record, commit) {
                 let receipt = (record.path.clone(), record.key.id);
                 commit(record, anchor)?;
                 journal.record = Some(receipt);

@@ -1,4 +1,4 @@
-# Atlas 1.0.0-beta.2 validation
+# Atlas 1.0.0-beta.3 validation
 
 The beta is for evaluation on Windows x64 with fixed local NTFS. Use disposable files to try removal. The portable executable is unsigned. This page records the scope of testing and the remaining work before a release candidate.
 

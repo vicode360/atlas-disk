@@ -1,5 +1,5 @@
 //! A Recycle Bin payload may outlive its restore record. Never act on a
-//! whole bin, an account directory or a restore record selected on its own.
+//! container itself. Folder actions operate on the scanned payloads only.
 use super::*;
 use std::{mem::size_of, ptr};
 use windows_sys::Win32::{
@@ -55,8 +55,8 @@ pub(super) fn inside(path: &Path) -> bool {
 
 fn blocked() -> String {
     tr(
-        "Select an individual item in your own Recycle Bin.",
-        "Selecione um item individual da sua própria Lixeira.",
+        "Windows manages this entry. Only your own Recycle Bin contents can be removed.",
+        "O Windows gerencia esta entrada. Só é possível remover conteúdo da sua própria Lixeira.",
     )
     .into()
 }
@@ -82,7 +82,7 @@ pub(super) fn record_name(path: &Path, mode: Mode) -> Result<Option<String>, Str
         .next()
         .and_then(|p| p.as_os_str().to_str())
         .ok_or_else(blocked)?;
-    if !name.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("$R")) || name.len() <= 2 {
+    if !payload(name) {
         return Err(blocked());
     }
     Ok(tail.next().is_none().then(|| format!("$I{}", &name[2..])))
@@ -112,4 +112,118 @@ pub(super) fn pin_record(
     }
     let path = target.path.with_file_name(&*record.name);
     Pin::acquire(anchor, &path, child_key(anchor, record), true).map(Some)
+}
+
+fn payload(name: &str) -> bool {
+    name.len() > 2 && name.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("$R"))
+}
+
+pub(super) fn container(path: &Path) -> bool {
+    inside(path) && path.components().count() <= 4
+}
+
+// Resolve the selected folder, never the contents of another account or disk.
+// Only scan-time entries are eligible, even if the bin changes during confirmation.
+pub(super) fn targets(selected: &Target) -> Result<Vec<Target>, String> {
+    let tree = selected.tree.read().map_err(|_| changed())?;
+    if !tree.complete || !selected.is_dir || !container(&selected.path) {
+        return Err(changed());
+    }
+    let anchor = tree.anchor.as_ref().ok_or_else(changed)?;
+    let rel = selected
+        .path
+        .strip_prefix(&anchor.base)
+        .map_err(|_| changed())?;
+    let mut dir = ROOT;
+    let mut last = None;
+    for part in rel.iter() {
+        let n = tree
+            .branches
+            .get(dir)
+            .and_then(|b| b.nodes.iter().find(|n| part == n.name.as_ref()))
+            .ok_or_else(changed)?;
+        if n.dir == 0 {
+            return Err(changed());
+        }
+        dir = n.dir;
+        last = Some(n);
+    }
+    let node = last.ok_or_else(changed)?;
+    if node.identity != selected.id || node.files != selected.count || node.size != selected.size {
+        return Err(changed());
+    }
+    let mut parent = selected.path.clone();
+    let sid = current_sid().ok_or_else(blocked)?;
+    if parent.components().count() == 3 {
+        let account = tree
+            .branches
+            .get(dir)
+            .and_then(|b| {
+                b.nodes
+                    .iter()
+                    .find(|n| n.name.eq_ignore_ascii_case(&sid) && n.dir != 0)
+            })
+            .ok_or_else(blocked)?;
+        dir = account.dir;
+        parent.push(&*account.name);
+    } else if !parent
+        .file_name()
+        .is_some_and(|s| s.eq_ignore_ascii_case(&sid))
+    {
+        return Err(blocked());
+    }
+    let items: Vec<_> = tree
+        .branches
+        .get(dir)
+        .ok_or_else(changed)?
+        .nodes
+        .iter()
+        .filter(|n| payload(&n.name))
+        .map(|n| Target::from_entry(&parent, n, &selected.tree))
+        .collect();
+    if items.is_empty() {
+        return Err(tr(
+            "No recycled files or folders found for this account.",
+            "Nenhum arquivo ou pasta na Lixeira desta conta.",
+        )
+        .into());
+    }
+    Ok(items)
+}
+
+pub(super) fn empty(selected: &Target) -> Result<(), String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut items = targets(selected)?;
+    selected.progress.checked.store(0, Relaxed);
+    selected.progress.deleted.store(0, Relaxed);
+    for item in &items {
+        let mut journal = fastdelete::Journal::new(item.progress.clone());
+        item.checked(Mode::Erase, &mut journal, None)?;
+        selected.progress.checked.fetch_add(1, Relaxed);
+    }
+    for (i, item) in items.iter_mut().enumerate() {
+        // A surviving hard link may now own the bytes of a previous entry.
+        // Refresh only the displayed allocation, never the identity or path.
+        {
+            let tree = selected.tree.read().map_err(|_| changed())?;
+            let mut dir = ROOT;
+            let rel = item
+                .path
+                .strip_prefix(&tree.anchor.as_ref().ok_or_else(changed)?.base)
+                .map_err(|_| changed())?;
+            for part in rel.iter() {
+                let n = tree
+                    .branches
+                    .get(dir)
+                    .and_then(|b| b.nodes.iter().find(|n| part == n.name.as_ref()))
+                    .ok_or_else(changed)?;
+                dir = n.dir;
+                item.size = n.size;
+            }
+        }
+        item.run(Mode::Erase, Pin::erase)
+            .map_err(|e| partial(i, e))?;
+        selected.progress.deleted.fetch_add(1, Relaxed);
+    }
+    Ok(())
 }

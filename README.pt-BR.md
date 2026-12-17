@@ -1,15 +1,15 @@
-# Atlas 1.0.0-beta.2 para Windows x64
+# Atlas 1.0.0-beta.3 para Windows x64
 
 [Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
 
 ## Beta para Windows x64
 
-[Baixar o ZIP portátil e o SHA256SUMS](https://github.com/vicode360/atlas-disk/releases/tag/v1.0.0-beta.2) · [Medições e testes pendentes](docs/beta-validation.md) · [Relatar problema](https://github.com/vicode360/atlas-disk/issues/new/choose)
+[Baixar o ZIP portátil e o SHA256SUMS](https://github.com/vicode360/atlas-disk/releases/tag/v1.0.0-beta.3) · [Medições e testes pendentes](docs/beta-validation.md) · [Relatar problema](https://github.com/vicode360/atlas-disk/issues/new/choose)
 
 Na pasta do download, rode o comando abaixo e compare o resultado com o código em `SHA256SUMS`. Se houver diferença, descarte o arquivo.
 
 ```powershell
-Get-FileHash .\Atlas-1.0.0-beta.2-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\Atlas-1.0.0-beta.3-windows-x64.zip -Algorithm SHA256
 ```
 
 Extraia o ZIP em uma pasta sua. O executável ainda não tem assinatura digital. Use arquivos descartáveis para testar exclusões. Faltam testes manuais com HD físico, Narrador, VM limpa sem Rust e Lixeira desativada ou cheia.
@@ -38,7 +38,7 @@ Clique com o botão direito no arquivo, na pasta ou no título de uma pasta expa
 - **Excluir permanentemente** exige uma confirmação própria e não pode ser desfeito. A análise precisa estar concluída em uma unidade NTFS local fixa. O Atlas confere o GUID e o número de série da unidade, os identificadores, o tipo, o caminho normalizado e os diretórios ancestrais. O Windows decide as permissões. O nome da pasta, inclusive `Program Files`, não bloqueia a exclusão. Unidades inteiras, pontos de reanálise e itens sem identidade verificada ficam protegidos.
 - Para uma pasta, o Atlas primeiro compara o conteúdo com a análise. Depois confere cada item outra vez e remove pela referência já aberta, sem repetir a exclusão pelo nome. Uma entrada nova, ausente ou inacessível interrompe o processo. O que já foi excluído antes da falha não pode ser recuperado pelo Atlas.
 - Após a confirmação do Windows, o Atlas atualiza só o ramo afetado e os totais dos pais. O zoom e as outras pastas abertas continuam no lugar. Mover para a Lixeira mantém o espaço ocupado. Uma recusa mantém o mapa disponível. Se um arquivo estiver em uso, feche o aplicativo e tente novamente. F5 continua disponível para conferir mudanças externas. O Atlas só libera a exclusão depois da leitura completa.
-- Dentro da sua Lixeira, selecione o item de dados (`$R…`). A exclusão permanente remove apenas o item escolhido e, quando existe, o registro de restauração correspondente (`$I…`). O Atlas não esvazia a Lixeira. Itens sem registro também podem ser removidos.
+- Dentro da sua Lixeira, selecione o item de dados (`$R…`). A exclusão permanente remove apenas o item escolhido e, quando existe, o registro de restauração correspondente (`$I…`). Selecione a pasta da Lixeira ou a pasta da sua conta para esvaziar os arquivos e pastas encontrados nessa unidade. A ação exige confirmação. Itens sem registro também podem ser removidos.
 - O Atlas usa uma adaptação do [fastdelete do RustyFiles](https://github.com/gelenmedya/rustyfiles/blob/a70eab8e9cc8d05074a96c5dd9a97a6287bd7222/crates/rf-win/src/fastdelete.rs) sob [licença MIT](docs/RustyFiles-LICENSE.txt). A verificação e a exclusão mostram o progresso separadamente. Excluir os arquivos de um jogo não desinstala o jogo na Steam.
 
 ## Interpretar os números

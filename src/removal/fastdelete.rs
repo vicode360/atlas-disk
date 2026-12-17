@@ -61,7 +61,7 @@ fn threads_for(path: &Path, files: usize) -> usize {
 }
 
 type Slot = (usize, usize, u64);
-type Commit<'a> = dyn Fn(Pin, &Anchor) -> Result<(), String> + Sync + 'a;
+pub(super) type Commit<'a> = dyn Fn(Pin, &Anchor) -> Result<(), String> + Sync + 'a;
 
 #[derive(Default)]
 pub(super) struct Journal {
@@ -157,9 +157,10 @@ pub(super) fn delete(
     root: Pin,
     dir: usize,
     journal: &mut Journal,
-    commit: &Commit<'_>,
+    commit: Option<&Commit<'_>>,
 ) -> Result<(), String> {
     if dir == 0 {
+        let Some(commit) = commit else { return Ok(()) };
         commit(root, anchor)?;
         journal.root = true;
         return Ok(());
@@ -215,6 +216,7 @@ pub(super) fn delete(
     for (p, _) in &dirs {
         p.verify(anchor)?;
     }
+    let Some(commit) = commit else { return Ok(()) };
     let remove = |loc: &(usize, usize)| {
         let p = open(loc)?;
         let id = p.key.id;
