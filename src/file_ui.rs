@@ -85,6 +85,9 @@ fn path_card(ui: &mut Ui, t: &Target) {
                 );
             });
             ui.add_space(4.);
+            if t.bin_container() {
+                return;
+            }
             let kind = if t.is_dir {
                 format!("{}   ·   {}", tr("Folder", "Pasta"), files(t.count))
             } else {
@@ -237,7 +240,11 @@ impl FileDialog {
                         }
                         if row(
                             ui,
-                            tr("Delete permanently", "Excluir permanentemente"),
+                            if item.bin_container() {
+                                tr("Empty my Recycle Bin", "Esvaziar minha Lixeira")
+                            } else {
+                                tr("Delete permanently", "Excluir permanentemente")
+                            },
                             "erase",
                             true,
                         ) {
@@ -258,16 +265,18 @@ impl FileDialog {
                     .frame(Frame::popup(&ctx.style()).inner_margin(22).corner_radius(12.))
                     .show(ctx,|ui|{
                         ui.set_width(465.);
-                        let title=if erase{tr("Delete permanently?","Excluir permanentemente?")}else{tr("Move to Recycle Bin?","Mover para a Lixeira?")};
+                        let title=if t.bin_container(){tr("Empty my Recycle Bin?","Esvaziar minha Lixeira?")}else if erase{tr("Delete permanently?","Excluir permanentemente?")}else{tr("Move to Recycle Bin?","Mover para a Lixeira?")};
                         ui.label(RichText::new(title).font(font(22.,true)).color(if erase{c.danger}else{c.ink}));
                         ui.add_space(11.);
                         path_card(ui,t);
                         ui.add_space(11.);
-                        if t.is_dir{
+                        if t.is_dir && !t.bin_container(){
                            ui.label(tr("Includes the contents of this folder. Close apps that may change them.","Inclui o conteúdo da pasta. Feche apps que possam alterá-lo."));
                            ui.add_space(6.);
                         }
-                        let warning=if erase && t.in_bin(){
+                        let warning=if t.bin_container(){
+                           tr("Permanently removes your scanned files and folders in the Recycle Bin on this drive. Other accounts and system folders stay intact.","Apaga de vez os seus arquivos e pastas encontrados na Lixeira desta unidade. Preserva as outras contas e as pastas do sistema.")
+                        }else if erase && t.in_bin(){
                            tr("Only this item and its restore record, if present, will be deleted. This cannot be undone.","Só este item e seu registro de restauração, se houver, serão excluídos. Não é possível desfazer.")
                         }else if erase{
                            tr("This skips the Recycle Bin and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita.")
@@ -277,7 +286,7 @@ impl FileDialog {
                         ui.label(warning);
                         ui.add_space(17.);
                         ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                           let action=if erase{tr("Delete permanently","Excluir permanentemente")}else{tr("Move to Recycle Bin","Mover para a Lixeira")};
+                           let action=if t.bin_container(){tr("Empty Recycle Bin","Esvaziar Lixeira")}else if erase{tr("Delete permanently","Excluir permanentemente")}else{tr("Move to Recycle Bin","Mover para a Lixeira")};
                            confirmed=button_for(ui,action,erase);
                            cancel=ui.add_sized([95.,36.],Button::new(tr("Cancel","Cancelar"))).clicked();
                         });
@@ -312,6 +321,11 @@ impl FileDialog {
                 )),
                 Err(mpsc::TryRecvError::Empty) => {
                     Modal::new(Id::new("working")).show(ctx, |ui| {
+                        if t.bin_container() {
+                            ui.spinner();
+                            ui.label(tr("Emptying your Recycle Bin…", "Esvaziando sua Lixeira…"));
+                            return;
+                        }
                         if *mode == Mode::Erase && t.is_dir && t.count > 0 {
                             use std::sync::atomic::Ordering::Relaxed;
                             let total = t.count as usize;

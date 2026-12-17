@@ -304,8 +304,36 @@ fn disposable_recycle_fixture() {
             .unwrap();
         Target::from_entry(&bin, n, &fresh)
     };
-    orphan.apply(Mode::Erase).unwrap();
-    assert!(!single.path.exists());
+    assert!(orphan.path.exists());
+    let again = f.base().join("second-folder");
+    fs::create_dir(&again).unwrap();
+    fs::write(again.join("part.txt"), b"second").unwrap();
+    let second = f.select();
+    second.apply(Mode::Trash).unwrap();
+    let base = bin.parent().unwrap();
+    let grouped = Arc::new(Shared::default());
+    scan(base, &Stats::default(), 2, &grouped);
+    let account = {
+        let t = grouped.read().unwrap();
+        let n = t.branches[ROOT]
+            .nodes
+            .iter()
+            .find(|n| n.name.eq_ignore_ascii_case(&bin::current_sid().unwrap()))
+            .unwrap();
+        Target::from_entry(base, n, &grouped)
+    };
+    let entries = bin::targets(&account).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().any(|x| x.id == file_id));
+    let sub = entries.iter().find(|x| x.id == second.id).unwrap();
+    let locked = File::open(sub.path.join("part.txt")).unwrap();
+    assert!(account.apply(Mode::Erase).is_err());
+    assert!(single.path.is_file() && sub.path.is_dir());
+    drop(locked);
+    account.apply(Mode::Erase).unwrap();
+    assert!(bin.is_dir() && !sub.path.exists() && !single.path.exists());
+    assert!(!record(sub).exists());
+    eprintln!("verified account folder, preflight lock and preserved container");
     eprintln!("verified one paired folder, surviving sibling and one orphaned payload");
 }
 
@@ -530,4 +558,55 @@ fn confirmed_partial_work_only_patches_finished_entries() {
     assert_eq!((t.files, t.dirs, t.size), (0, 3, 0));
     assert_eq!(t.branches[t.branches[ROOT].nodes[0].dir].nodes.len(), 1);
     assert!(t.complete);
+}
+
+#[test]
+fn root_and_account_folder_select_identical_payloads_only() {
+    let f = Fixture::new();
+    let sid = bin::current_sid().unwrap();
+    let root = f.base().join("$Recycle.Bin");
+    let account = root.join(&sid);
+    fs::create_dir_all(account.join("$RABC123")).unwrap();
+    fs::write(account.join("$RABC123/asset"), b"item").unwrap();
+    for name in ["$RXYZ123", "$IABC123", "desktop.ini"] {
+        fs::write(account.join(name), b"fixture").unwrap();
+    }
+    fs::create_dir(root.join("S-1-0-0")).unwrap();
+    fs::write(root.join("S-1-0-0/$ROTHER1"), b"other").unwrap();
+    let tree = Arc::new(Shared::default());
+    scan(&f.base(), &Stats::default(), 2, &tree);
+    // Test only the in-memory selection plan. No operation on the mapped path.
+    let base = Path::new(r"Q:\");
+    let (all, mine, other) = {
+        let mut t = tree.write().unwrap();
+        t.anchor.as_mut().unwrap().base = base.to_owned();
+        let root = &t.branches[ROOT].nodes[0];
+        let all = Target::from_entry(base, root, &tree);
+        let select = |name: &str| {
+            let n = t.branches[root.dir]
+                .nodes
+                .iter()
+                .find(|n| n.name.as_ref() == name)
+                .unwrap();
+            Target::from_entry(&all.path, n, &tree)
+        };
+        let mine = select(&sid);
+        let other = select("S-1-0-0");
+        (all, mine, other)
+    };
+    for selected in [all, mine] {
+        assert!(selected.bin_container());
+        let items = bin::targets(&selected).unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items
+            .iter()
+            .all(|x| x.path.starts_with(base.join("$Recycle.Bin").join(&sid))));
+        assert!(items
+            .iter()
+            .any(|x| x.is_dir && x.path.ends_with("$RABC123")));
+        assert!(items
+            .iter()
+            .any(|x| !x.is_dir && x.path.ends_with("$RXYZ123")));
+    }
+    assert!(bin::targets(&other).is_err());
 }
