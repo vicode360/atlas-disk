@@ -323,3 +323,74 @@ pub fn notice(ctx: &Context, msg: &str, t: Instant) {
         });
     ctx.request_repaint_after(Duration::from_secs(4).saturating_sub(t.elapsed()));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn render(ctx: &Context, d: &mut FileDialog, events: Vec<Event>) -> Next {
+        let mut result = Next::Keep;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(rect(0., 0., 700., 470.)),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                result = d.show(ctx);
+            },
+        );
+        result
+    }
+    #[test]
+    fn menu_routes_separately_and_escape_cancels_both() {
+        for (dir, y, mode) in [
+            (1, 200., Mode::Trash),
+            (1, 236., Mode::Erase),
+            (0, 162., Mode::Trash),
+            (0, 200., Mode::Erase),
+        ] {
+            let ctx = Context::default();
+            fonts(&ctx);
+            let t = Target {
+                path: "fixture".into(),
+                id: 0,
+                is_dir: dir != 0,
+                size: 1024,
+                count: 1,
+            };
+            let mut d = FileDialog::Menu {
+                item: t,
+                dir,
+                at: pos2(10., 10.),
+            };
+            let pos = pos2(85., y);
+            for _ in 0..4 {
+                render(&ctx, &mut d, vec![Event::PointerMoved(pos)]);
+            }
+            let click = |pressed| {
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }]
+            };
+            render(&ctx, &mut d, click(true));
+            let Next::Replace(mut modal) = render(&ctx, &mut d, click(false)) else {
+                panic!("expected confirmation, dir={dir}, y={y}")
+            };
+            assert!(matches!(modal,FileDialog::Confirm(_,m) if m==mode));
+            for _ in 0..2 {
+                render(&ctx, &mut modal, vec![]);
+            }
+            let esc = Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            assert!(matches!(render(&ctx, &mut modal, vec![esc]), Next::Close));
+        }
+    }
+}
