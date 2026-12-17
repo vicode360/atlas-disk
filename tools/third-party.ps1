@@ -22,6 +22,9 @@ function Add-AtlasNotice([string]$Label, [string]$File) {
 }
 $apache = $packages | Where-Object { $_.name -eq 'rayon' } | Select-Object -First 1
 $boost = $packages | Where-Object { $_.name -eq 'error-code' } | Select-Object -First 1
+[void]$index.AppendLine('RustyFiles fastdelete and seek_penalty | MIT | adapted for Atlas')
+[void]$index.AppendLine('https://github.com/gelenmedya/rustyfiles/tree/a70eab8e9cc8d05074a96c5dd9a97a6287bd7222')
+Add-AtlasNotice 'RustyFiles' (Join-Path $PSScriptRoot '../docs/RustyFiles-LICENSE.txt')
 foreach ($pkg in $packages) {
     $dir = Split-Path -Parent $pkg.manifest_path
     [void]$index.AppendLine("$($pkg.name) $($pkg.version) | $($pkg.license)")

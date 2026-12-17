@@ -73,17 +73,11 @@ fn must_block(target: &Target) {
 }
 
 #[test]
-fn roots_ambiguous_names_and_protected_descendants_are_blocked() {
+fn roots_and_ambiguous_names_are_blocked_without_a_folder_blacklist() {
     for path in [
         r"C:\",
         r"\\server\share\data",
         r"\\?\C:\data",
-        r"C:\Windows\Temp\a",
-        r"C:\SYSTEM VOLUME INFORMATION\a",
-        r"C:\Users",
-        r"C:\Users\Guest",
-        r"C:\Program Files\thing",
-        r"C:\$Recycle.Bin\item",
         r"C:\x\CON.txt",
         r"C:\x\NUL",
         r"C:\..\a",
@@ -93,7 +87,15 @@ fn roots_ambiguous_names_and_protected_descendants_are_blocked() {
     ] {
         assert!(validate_path(Path::new(path)).is_err(), "{path}");
     }
-    assert!(validate_path(Path::new(r"C:\Users\Example\Downloads\sample.bin")).is_ok());
+    for p in [
+        r"C:\Users\Example\Downloads\sample.bin",
+        r"C:\Program Files (x86)\Steam\steamapps\common\Test Game",
+        r"P:\Program Files\Example",
+        r"P:\$cache\item",
+        r"P:\Windows.old\fixture",
+    ] {
+        assert!(validate_path(Path::new(p)).is_ok(), "{p}");
+    }
 }
 
 #[test]
@@ -236,6 +238,7 @@ fn recycle_rejects_stale_item_before_entering_shell() {
 fn disposable_recycle_fixture() {
     let f = Fixture::new();
     let target = f.file();
+    let file_id = target.id;
     target.apply(Mode::Trash).unwrap();
     assert!(target.tree.read().unwrap().branches[ROOT].nodes.is_empty());
     assert!(!f.item().try_exists().unwrap());
@@ -247,6 +250,63 @@ fn disposable_recycle_fixture() {
     let t = target.tree.read().unwrap();
     assert_eq!((t.files, t.size, t.dirs), (0, 0, 1));
     assert!(!folder.try_exists().unwrap());
+    drop(t);
+    // Only the disposable VM exercises the real Recycle Bin. Lookup is by
+    // the two identities captured before this test initiated recycling.
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").unwrap(),
+        "github-hosted"
+    );
+    let bin = f
+        .dir
+        .ancestors()
+        .last()
+        .unwrap()
+        .join("$Recycle.Bin")
+        .join(bin::current_sid().unwrap());
+    let tree = Arc::new(Shared::default());
+    scan(&bin, &Stats::default(), 2, &tree);
+    let item = |id| {
+        let t = tree.read().unwrap();
+        let n = t.branches[ROOT]
+            .nodes
+            .iter()
+            .find(|n| n.identity == id)
+            .expect("recycled fixture by file ID");
+        Target::from_entry(&bin, n, &tree)
+    };
+    let single = item(file_id);
+    let recycled = item(target.id);
+    let record = |v: &Target| {
+        v.path
+            .with_file_name(bin::record_name(&v.path, Mode::Erase).unwrap().unwrap())
+    };
+    let info = record(&recycled);
+    assert!(info.is_file() && record(&single).is_file());
+    assert!(recycled.apply(Mode::Trash).is_err());
+    recycled.apply(Mode::Erase).unwrap();
+    assert!(!recycled.path.exists() && !info.exists());
+    assert!(record(&single).exists());
+    assert_eq!(fs::read(&single.path).unwrap(), b"original");
+    // Model a restore record lost before the scan. This is the test file's
+    // own record; other Recycle Bin entries are never touched.
+    let own_info = record(&single);
+    let saved = f.dir.join("only-this-fixtures-metadata");
+    fs::rename(own_info, saved).unwrap();
+    let fresh = Arc::new(Shared::default());
+    scan(&bin, &Stats::default(), 2, &fresh);
+    let orphan = {
+        let t = fresh.read().unwrap();
+        let n = t.branches[ROOT]
+            .nodes
+            .iter()
+            .find(|n| n.identity == file_id)
+            .unwrap();
+        Target::from_entry(&bin, n, &fresh)
+    };
+    orphan.apply(Mode::Erase).unwrap();
+    assert!(!single.path.exists());
+    eprintln!("verified one paired folder, surviving sibling and one orphaned payload");
 }
 
 #[test]
@@ -259,9 +319,30 @@ fn disposable_windows_fixture() {
     assert!(!f.item().try_exists().unwrap());
     let folder = f.base().join("folder");
     fs::create_dir(&folder).unwrap();
-    fs::write(folder.join("child.txt"), b"fixture").unwrap();
+    let game = folder.join(r"Program Files (x86)\Steam\steamapps\common\Synthetic Game\data");
+    fs::create_dir_all(&game).unwrap();
+    for i in 0..256 {
+        fs::write(game.join(format!("part-{i}.pak")), [3; 1024]).unwrap();
+    }
+    let asset = game.join("asset.bin");
+    fs::write(&asset, b"readonly").unwrap();
+    let mut perms = fs::metadata(&asset).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&asset, perms).unwrap();
     let target = f.select();
+    let in_use = File::open(game.join("part-170.pak")).unwrap();
+    assert!(target.apply(Mode::Erase).unwrap_err().contains("in use"));
+    assert_eq!(fs::read_dir(&game).unwrap().count(), 257);
+    drop(in_use);
     target.apply(Mode::Erase).unwrap();
+    assert_eq!(
+        target
+            .progress
+            .deleted
+            .load(std::sync::atomic::Ordering::Relaxed),
+        257
+    );
+    eprintln!("verified locked game preflight and parallel removal including read-only content");
     let t = target.tree.read().unwrap();
     assert_eq!((t.files, t.size, t.dirs), (0, 0, 1));
     assert!(!folder.try_exists().unwrap());
@@ -348,4 +429,93 @@ fn long_unicode_paths_and_empty_folders_survive_scan() {
     let nodes = || tree.branches.iter().flat_map(|branch| &branch.nodes);
     assert!(nodes().any(|node| &*node.name == "ação-📁.txt" && node.logical == 4096));
     assert!(nodes().any(|node| &*node.name == "空" && node.dir != 0 && node.files == 0));
+}
+
+#[test]
+fn bin_entries_are_scoped_to_the_current_account() {
+    let base = Path::new(r"C:\$Recycle.Bin");
+    let account = base.join(bin::current_sid().unwrap());
+    for path in [
+        base.to_owned(),
+        account.clone(),
+        account.join("desktop.ini"),
+        account.join("$IABC123"),
+        base.join(r"S-1-0-0\$R123456"),
+    ] {
+        assert!(bin::record_name(&path, Mode::Erase).is_err());
+    }
+    let payload = account.join("$RABC123");
+    assert!(bin::record_name(&payload, Mode::Trash).is_err());
+    assert_eq!(
+        bin::record_name(&payload, Mode::Erase).unwrap().as_deref(),
+        Some("$IABC123")
+    );
+    assert_eq!(
+        bin::record_name(&payload.join("nested"), Mode::Erase).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn an_open_game_file_blocks_every_commit_then_retry_succeeds() {
+    let f = Fixture::new();
+    let folder = f
+        .base()
+        .join("steamapps")
+        .join("common")
+        .join("Synthetic Game");
+    fs::create_dir_all(&folder).unwrap();
+    for i in 0..80 {
+        fs::write(folder.join(format!("map-{i}.pak")), [7; 2048]).unwrap();
+    }
+    fs::hard_link(folder.join("map-0.pak"), folder.join("alias")).unwrap();
+    let selected = f.select();
+    let file = File::open(folder.join("map-25.pak")).unwrap();
+    let fail = selected
+        .execute(|_, _| panic!("must not delete before preflight completes"))
+        .unwrap_err();
+    assert!(
+        fail.contains("in use") && fail.contains("map-25.pak"),
+        "{fail}"
+    );
+    assert_eq!(selected.tree.read().unwrap().files, 81);
+    drop(file);
+    let mut visits = 0;
+    selected
+        .execute(|pin, anchor| {
+            pin.verify(anchor)?;
+            visits += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(visits, 84);
+    assert_eq!(selected.tree.read().unwrap().files, 0);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 81);
+}
+
+#[test]
+fn confirmed_partial_work_only_patches_finished_entries() {
+    let f = Fixture::new();
+    let root = f.base().join("game");
+    for child in ["textures", "music"] {
+        let folder = root.join(child);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("part"), [2; 4096]).unwrap();
+    }
+    let target = f.select();
+    let mut dirs = 0;
+    let result = target.execute(|pin, _| {
+        if pin.key.directory {
+            dirs += 1;
+            if dirs == 2 {
+                return Err("synthetic interruption".into());
+            }
+        }
+        Ok(())
+    });
+    assert!(result.unwrap_err().contains("3. synthetic interruption"));
+    let t = target.tree.read().unwrap();
+    assert_eq!((t.files, t.dirs, t.size), (0, 3, 0));
+    assert_eq!(t.branches[t.branches[ROOT].nodes[0].dir].nodes.len(), 1);
+    assert!(t.complete);
 }

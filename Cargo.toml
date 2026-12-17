@@ -1,6 +1,6 @@
 [package]
 name="Atlas"
-version="1.0.0-beta.1"
+version="1.0.0-beta.2"
 license="MIT"
 authors=["vicode360"]
 repository="https://github.com/vicode360/atlas-disk"
@@ -12,6 +12,6 @@ ahash="0.8"
 eframe={version="0.31",default-features=false,features=["default_fonts","glow","accesskit"]}
 rayon="1.12"
 rfd="0.17"
-windows-sys={version="0.61",features=["Win32_Foundation","Win32_Storage_FileSystem","Win32_Security","Win32_System_IO","Win32_System_Ioctl","Win32_System_Threading","Win32_System_SystemServices","Win32_System_WindowsProgramming","Win32_UI_WindowsAndMessaging"]}
+windows-sys={version="0.61",features=["Win32_Foundation","Win32_Storage_FileSystem","Win32_Security","Win32_Security_Authorization","Win32_System_IO","Win32_System_Ioctl","Win32_System_Threading","Win32_System_SystemServices","Win32_System_WindowsProgramming","Win32_UI_WindowsAndMessaging"]}
 windows={version="0.62.2",features=["Win32_Foundation","Win32_System_Com","Win32_UI_Shell"]}
 windows-core="0.62.2"
