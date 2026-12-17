@@ -374,6 +374,47 @@ mod tests {
         }
     }
     #[test]
+    fn dirty_child_refreshes_parent_entry_and_matches_full_scan() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+        };
+        let root = std::env::current_dir()
+            .unwrap()
+            .join(format!("atlas-check-refresh-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let sub = root.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let old = full(&root).unwrap();
+        let new = sub.join("new.bin");
+        std::fs::write(&new, [5u8; 16384]).unwrap();
+        OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&sub)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+        let fresh = scan::reconcile(
+            &root,
+            &old,
+            &BTreeSet::from([PathBuf::from("sub")]),
+            old.anchor.as_ref().unwrap(),
+            &Stats::default(),
+        )
+        .unwrap();
+        let check = full(&root).unwrap();
+        std::fs::remove_file(new).unwrap();
+        std::fs::remove_dir(sub).unwrap();
+        std::fs::remove_dir(root).unwrap();
+        assert_eq!(
+            fresh.branches[ROOT].nodes[0].modified,
+            check.branches[ROOT].nodes[0].modified
+        );
+        assert!(same(&fresh, &check));
+    }
+
+    #[test]
     #[ignore = "Windows hosted runner only. Uses a fresh synthetic NTFS tree"]
     fn hosted_ntfs_refresh() {
         assert_eq!(
