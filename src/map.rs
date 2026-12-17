@@ -1,4 +1,4 @@
-use crate::{scan::*, ui::*};
+use crate::{scan::*, search::Search, ui::*};
 use eframe::egui::*;
 use std::{
     collections::{HashMap, HashSet},
@@ -20,6 +20,7 @@ pub enum Action {
     List(usize),
     File(usize, usize),
     Toggle(usize, bool),
+    Pick(usize, usize, Modifiers),
 }
 struct Tile {
     slot: usize,
@@ -237,6 +238,7 @@ impl Map {
                     size: left,
                     files: 0,
                     dir: 0,
+                    ..Node::default()
                 },
                 weight: prev.get(&usize::MAX).map_or(left as f64, |x| x.1.weight),
                 captions: Default::default(),
@@ -245,7 +247,15 @@ impl Map {
         }
         self.layers.insert(d, v);
     }
-    pub fn draw(&mut self, ui: &mut Ui, r: Rect, actual: u64, loading: bool, animate: bool) {
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        actual: u64,
+        loading: bool,
+        animate: bool,
+        search: Option<&Search>,
+    ) {
         self.hit = None;
         self.hover = None;
         let dt = ui.input(|i| i.stable_dt).clamp(0.001, 0.06);
@@ -273,7 +283,7 @@ impl Map {
         self.zoom = self.zoom.max(1.);
         let hovered = ui.rect_contains_pointer(r);
         let mut pulling = false;
-        if hovered {
+        if hovered && search.is_none() {
             let (scroll, pointer, drag) = ui.input(|i| {
                 (
                     if animate {
@@ -311,11 +321,11 @@ impl Map {
                 }
             }
         }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        if search.is_none() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.focus = Some((1., Vec2::ZERO));
             self.velocity = Vec2::ZERO;
         }
-        if let Some((z, dest)) = self.focus {
+        if let Some((z, dest)) = self.focus.filter(|_| search.is_none()) {
             self.zoom += (z - self.zoom) * a;
             self.offset += (dest - self.offset) * a;
             if (self.offset - dest).length() < 0.35 && (self.zoom - z).abs() < 0.0003 {
@@ -330,7 +340,7 @@ impl Map {
         if !animate || self.zoom <= 1. {
             self.offset = self.offset.clamp(min, Vec2::ZERO);
             self.velocity = Vec2::ZERO;
-        } else if !pulling {
+        } else if !pulling && search.is_none() {
             let edge = self.offset.clamp(min, Vec2::ZERO);
             if edge != self.offset {
                 self.velocity = Vec2::ZERO;
@@ -388,6 +398,7 @@ impl Map {
             total: actual,
             alpha: 1.,
             dark: ui.visuals().dark_mode,
+            search,
         };
         scene.paint(ROOT, canvas, 0);
         if let Some(b) = scene.small {
@@ -475,6 +486,7 @@ struct Scene<'a> {
     ui: &'a Ui,
     clip: Rect,
     layers: &'a HashMap<usize, Vec<Tile>>,
+    search: Option<&'a Search>,
     hover: Option<(usize, usize)>,
     hit: Option<Action>,
 }
@@ -493,7 +505,24 @@ impl Scene<'_> {
                 let reveal = ease((f.phase - delay) / (1. - delay));
                 alpha *= reveal;
             }
-            p.set_opacity(alpha);
+            let dimmed = self
+                .search
+                .and_then(|s| s.matches.as_ref())
+                .is_some_and(|marks| {
+                    if t.slot == usize::MAX {
+                        !marks.omitted(d, |slot| v.iter().any(|tile| tile.slot == slot))
+                    } else {
+                        !marks.related((d, t.slot))
+                    }
+                });
+            let selected = self
+                .search
+                .is_some_and(|s| s.selected.contains(&(d, t.slot)));
+            p.set_opacity(if dimmed && !selected {
+                alpha * 0.28
+            } else {
+                alpha
+            });
             p.rect_filled(b, 0, bg);
             if b.width() < 3. || b.height() < 3. {
                 return;
@@ -536,7 +565,11 @@ impl Scene<'_> {
                         Color32::from_white_alpha(if fg == WHITE { 4 } else { 24 }),
                     );
                 }
-                if response.clicked() || response.secondary_clicked() {
+                if self.search.is_some() {
+                    if response.clicked() && t.slot != usize::MAX {
+                        self.hit = Some(Action::Pick(d, t.slot, self.ui.input(|i| i.modifiers)));
+                    }
+                } else if response.clicked() || response.secondary_clicked() {
                     if response.clicked()
                         && !target
                         && n.dir > 0
@@ -769,7 +802,14 @@ impl Scene<'_> {
                     );
                 }
             }
-            if hover {
+            if selected {
+                p.rect_stroke(
+                    hot,
+                    0,
+                    Stroke::new(3.0_f32, colors(self.dark).blue),
+                    StrokeKind::Inside,
+                );
+            } else if hover {
                 p.rect_stroke(b, 0, Stroke::new(2.0_f32, edge), StrokeKind::Inside);
             } else {
                 p.line_segment([b.left_top(), b.right_top()], Stroke::new(1.0_f32, edge));
@@ -789,6 +829,7 @@ mod tests {
             dir: d,
             size,
             files: 3,
+            ..Node::default()
         }
     }
     fn tree() -> Tree {
@@ -814,7 +855,7 @@ mod tests {
             |ctx| {
                 CentralPanel::default()
                     .frame(Frame::NONE)
-                    .show(ctx, |ui| map.draw(ui, r, 1000, false, false));
+                    .show(ctx, |ui| map.draw(ui, r, 1000, false, false, None));
             },
         );
     }
@@ -1024,6 +1065,7 @@ mod perf {
                     size,
                     dir: 0,
                     files: 1,
+                    ..Node::default()
                 });
                 bytes += size;
             }
@@ -1034,6 +1076,7 @@ mod perf {
                 size: bytes,
                 dir: i,
                 files: 400,
+                ..Node::default()
             });
         }
         let mut m = Map::default();
@@ -1051,7 +1094,7 @@ mod perf {
                 |ctx| {
                     CentralPanel::default()
                         .frame(Frame::NONE)
-                        .show(ctx, |ui| m.draw(ui, r, t.size, false, false));
+                        .show(ctx, |ui| m.draw(ui, r, t.size, false, false, None));
                 },
             );
             let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);

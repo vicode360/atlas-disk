@@ -56,6 +56,14 @@ https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_b
 
 Os testes normais usam dados sintéticos e simulam a etapa final de exclusão. Execute `cargo test --release --locked --bin Atlas disposable_windows_fixture -- --ignored` **somente em uma máquina virtual NTFS descartável**. O teste exclui de fato os arquivos e a pasta que criou.
 
+## Busca global e seleção
+
+Pressione **Ctrl+K** para buscar na análise aberta. A lista inclui os arquivos agrupados em “Outros itens” e entradas com zero bytes alocados. Os blocos correspondentes e as pastas ancestrais ficam no lugar; os demais escurecem. **Esc** volta ao mesmo enquadramento e à mesma lista. **Ctrl+F** continua filtrando uma pasta.
+
+Combine termos: `*.mp4 >5GB`, `ext:pdf`, `"notas do projeto"` ou `age:<30d`. O tamanho compara bytes alocados; `GB` é decimal e `GiB`, binário. A idade usa a última modificação e a data de início mostrada na sintaxe da busca. `age:1y` significa pelo menos 365 dias.
+
+Use Ctrl para alternar itens, Shift para selecionar um intervalo, ou setas e Espaço nos resultados. A seleção serve para conferir e copiar caminhos, não para excluir. O total da pasta inclui os descendentes analisados e só conta uma vez a alocação de um arquivo com hard links e identidade conhecida.
+
 ## Validação local da versão 0.3
 
 Comparação da versão 0.2 com a 0.3 em release, com aquecimento separado e ordem alternada no mesmo PC. Os resultados variam com o disco, a carga e o cache do Windows.

@@ -12,7 +12,15 @@ Open **Atlas.exe** and pick a drive, choose a folder, or drop a folder onto the 
 - Ctrl+F filters the current file list. F5 rescans the selected root.
 - Right-click a file or folder to open it in Explorer, copy its path, or remove it. **Delete permanently** requires explicit confirmation and cannot be undone. A blocked Recycle Bin action never becomes a permanent deletion.
 
-## Removal limits in 0.5.1
+## Global search and selection
+
+Press **Ctrl+K** to search the open scan. The results list includes files under “Other items” and entries with zero allocated bytes. Matching blocks and their parent folders stay in place; other blocks dim. Press **Esc** to return to the same map and folder-list context. **Ctrl+F** still filters one folder.
+
+Combine terms: `*.mp4 >5GB`, `ext:pdf`, `"project notes"` or `age:<30d`. Sizes compare allocated bytes; `GB` is decimal, `GiB` is binary. Age uses the file or folder’s modification time and the scan start shown in Search syntax; `age:1y` means at least 365 days.
+
+Use Ctrl to toggle results, Shift to select a range, or the arrow keys and Space in the results. Inspect and copy paths without removing files. Folder totals include scanned descendants; each hard-linked file with a known identity contributes its allocation only once.
+
+## Removal limits
 
 - **Recycle Bin is unavailable in Atlas.** Windows Shell cannot keep the confirmed object locked against substitution through its final path-based move. Atlas will not start that operation. To review and recycle an item, use File Explorer directly.
 - Permanent removal requires a completed scan of a fixed, local NTFS volume. Atlas checks the volume GUID and serial, the file identity, type, normalized path and ancestor chain. System paths, reparse points and unverified entries are blocked.

@@ -350,6 +350,10 @@ pub fn icon(p: &Painter, r: Rect, name: &str, c: Color32) {
         }
         "open" => path(&[(5., 9.), (12., 16.), (19., 9.)]),
         "close" => path(&[(9., 5.), (16., 12.), (9., 19.)]),
+        "search" => {
+            p.circle_stroke(a(10., 10.), r.width() * 0.27, l);
+            path(&[(15., 15.), (22., 22.)]);
+        }
         "list" => {
             for y in [5., 12., 19.] {
                 path(&[(3., y), (5., y)]);
