@@ -292,36 +292,77 @@ impl Query {
     }
 }
 
+const SEARCH_CHUNK: usize = 512;
+
+enum TreeView<'a> {
+    Live(&'a Shared),
+    #[cfg(test)]
+    Fixture(&'a Tree),
+}
+impl TreeView<'_> {
+    fn read<T>(&self, f: impl FnOnce(&Tree) -> T) -> Option<T> {
+        match self {
+            Self::Live(data) => {
+                let tree = data.read().ok()?;
+                Some(f(&tree))
+            }
+            #[cfg(test)]
+            Self::Fixture(tree) => Some(f(tree)),
+        }
+    }
+}
+
 pub struct Matches {
     pub rows: Vec<Entry>,
     related: BTreeSet<Entry>,
     weighted: BTreeSet<Entry>,
 }
 impl Matches {
-    fn build(tree: &Tree, query: &Query, reference: i64, cancelled: &AtomicBool) -> Option<Self> {
+    fn build(
+        view: TreeView<'_>,
+        query: &Query,
+        reference: i64,
+        cancelled: &AtomicBool,
+    ) -> Option<Self> {
         let mut out = Self {
             rows: Vec::new(),
             related: BTreeSet::new(),
             weighted: BTreeSet::new(),
         };
-        for (d, branch) in tree.branches.iter().enumerate() {
-            for (slot, node) in branch.nodes.iter().enumerate() {
+        let branches = view.read(|t| t.branches.len())?;
+        for d in 0..branches {
+            let mut slot = 0;
+            loop {
                 if cancelled.load(Relaxed) {
                     return None;
                 }
-                if query.matches(node, reference) {
-                    out.rows.push((d, slot));
-                    out.mark((d, slot), node.size);
-                    let mut up = branch.parent;
-                    while let Some(k) = up {
-                        let Some(parent) = entry(tree, k) else {
-                            break;
-                        };
-                        if !out.mark(k, parent.size) {
-                            break;
+                // Branch/slot identities are stable within one job. Drop the
+                // lock between chunks so scanning can publish progressive batches.
+                let done = view.read(|t| {
+                    let branch = t.branches.get(d)?;
+                    let end = (slot + SEARCH_CHUNK).min(branch.nodes.len());
+                    for index in slot..end {
+                        let node = &branch.nodes[index];
+                        if query.matches(node, reference) {
+                            out.rows.push((d, index));
+                            out.mark((d, index), node.size);
+                            let mut up = branch.parent;
+                            while let Some(k) = up {
+                                let Some(parent) = entry(t, k) else {
+                                    break;
+                                };
+                                if !out.mark(k, parent.size) {
+                                    break;
+                                }
+                                up = t.branches[k.0].parent;
+                            }
                         }
-                        up = tree.branches[k.0].parent;
                     }
+                    slot = end;
+                    Some(end == branch.nodes.len())
+                })??;
+                if done {
+                    break;
                 }
             }
         }
@@ -347,35 +388,61 @@ fn entry(tree: &Tree, (d, slot): Entry) -> Option<&Node> {
     tree.branches.get(d)?.nodes.get(slot)
 }
 
-fn totals(tree: &Tree, selected: &BTreeSet<Entry>, cancelled: &AtomicBool) -> Option<(u64, usize)> {
+fn totals(
+    view: TreeView<'_>,
+    selected: &BTreeSet<Entry>,
+    cancelled: &AtomicBool,
+) -> Option<(u64, usize)> {
+    enum Pending {
+        Item(Entry),
+        Group(usize, std::ops::Range<usize>),
+    }
     let mut folders = HashSet::new();
     let mut ids = HashSet::new();
     let mut bytes = 0u64;
     let mut files = 0usize;
-    let mut stack: Vec<Entry> = selected.iter().copied().collect();
-    // Validate coverage before counting: explicit files can also be reached
-    // through a selected parent, including files with no usable identity.
+    let mut stack: Vec<Pending> = selected.iter().copied().map(Pending::Item).collect();
+    // Explicit files can also be reached through a selected ancestor.
     let mut visited = HashSet::new();
-    while let Some(k) = stack.pop() {
+    while !stack.is_empty() {
         if cancelled.load(Relaxed) {
             return None;
         }
-        if !visited.insert(k) {
-            continue;
-        }
-        let Some(n) = entry(tree, k) else {
-            continue;
-        };
-        if n.dir > 0 {
-            if folders.insert(n.dir) {
-                if let Some(b) = tree.branches.get(n.dir) {
-                    stack.extend((0..b.nodes.len()).map(|slot| (n.dir, slot)));
+        view.read(|t| {
+            for _ in 0..SEARCH_CHUNK {
+                let Some(next) = stack.pop() else {
+                    break;
+                };
+                let k = match next {
+                    Pending::Item(k) => k,
+                    Pending::Group(dir, mut slots) => {
+                        let Some(slot) = slots.next() else {
+                            continue;
+                        };
+                        if !slots.is_empty() {
+                            stack.push(Pending::Group(dir, slots));
+                        }
+                        (dir, slot)
+                    }
+                };
+                if !visited.insert(k) {
+                    continue;
+                }
+                let Some(n) = entry(t, k) else {
+                    continue;
+                };
+                if n.dir > 0 {
+                    if folders.insert(n.dir) {
+                        if let Some(b) = t.branches.get(n.dir) {
+                            stack.push(Pending::Group(n.dir, 0..b.nodes.len()));
+                        }
+                    }
+                } else if n.identity == 0 || ids.insert(n.identity) {
+                    bytes = bytes.saturating_add(n.allocated);
+                    files += 1;
                 }
             }
-        } else if n.identity == 0 || ids.insert(n.identity) {
-            bytes = bytes.saturating_add(n.allocated);
-            files += 1;
-        }
+        })?;
     }
     Some((bytes, files))
 }
@@ -494,20 +561,28 @@ impl Search {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if self.task.is_none()
+        let pending_revision = self.task.is_none()
             && self.revision != Some(revision)
             && self.applied == self.input
-            && !self.applied.trim().is_empty()
-            && (self.revision.is_none() || self.started.elapsed() >= Duration::from_millis(450))
-        {
+            && !self.applied.trim().is_empty();
+        let cooldown = if self.revision.is_some() && revision.1 {
+            Duration::from_millis(450).saturating_sub(self.started.elapsed())
+        } else {
+            // A final batch (including a stopped scan) may be the last UI
+            // event. Apply it immediately instead of waiting for input.
+            Duration::ZERO
+        };
+        if pending_revision && !cooldown.is_zero() {
+            ctx.request_repaint_after(cooldown);
+        }
+        if pending_revision && cooldown.is_zero() {
             self.revision = Some(revision);
             match Query::parse(&self.applied) {
                 Ok(query) => {
                     let data = data.clone();
                     self.started = Instant::now();
                     self.task = Some(Task::start(move |cancel| {
-                        let t = data.read().ok()?;
-                        Matches::build(&t, &query, reference, cancel)
+                        Matches::build(TreeView::Live(&data), &query, reference, cancel)
                     }));
                 }
                 Err(err) => self.syntax = Some(err),
@@ -519,8 +594,7 @@ impl Search {
                 let set = self.selected.clone();
                 let data = data.clone();
                 self.aggregate = Some(Task::start(move |cancel| {
-                    let t = data.read().ok()?;
-                    totals(&t, &set, cancel)
+                    totals(TreeView::Live(&data), &set, cancel)
                 }));
             }
         }
@@ -774,12 +848,46 @@ mod tests {
         t.branches[2].nodes = vec![file("nested.dat", 100, 5), file("zero.dat", 0, 6)];
         let no = AtomicBool::new(false);
         let q = Query::parse("*.dat").unwrap();
-        let m = Matches::build(&t, &q, EPOCH, &no).unwrap();
+        let m = Matches::build(TreeView::Fixture(&t), &q, EPOCH, &no).unwrap();
         assert_eq!(m.rows, [(1, 2), (2, 0), (2, 1)]);
         assert!(m.related((1, 1)));
         assert!(m.omitted(1, |slot| slot != 2));
         assert!(!m.omitted(2, |slot| slot == 0));
-        assert!(Matches::build(&t, &q, EPOCH, &AtomicBool::new(true)).is_none());
+        assert!(Matches::build(TreeView::Fixture(&t), &q, EPOCH, &AtomicBool::new(true)).is_none());
+    }
+
+    #[test]
+    fn final_scan_revision_refreshes_results_without_keyboard_or_pointer_input() {
+        let mut t = Tree::default();
+        t.branches.resize_with(3, Branch::default);
+        t.branches[2].nodes.push(file("final.txt", 10, 8));
+        let data = Arc::new(Shared::new(t));
+        let mut search = Search {
+            open: true,
+            input: "*.txt".into(),
+            applied: "*.txt".into(),
+            revision: Some((1, true)),
+            started: Instant::now(),
+            matches: Some(Matches {
+                rows: Vec::new(),
+                related: BTreeSet::new(),
+                weighted: BTreeSet::new(),
+            }),
+            ..Search::default()
+        };
+        let context = Context::default();
+        let _ = context.run(RawInput::default(), |ctx| {
+            search.update(ctx, &data, EPOCH, (2, false))
+        });
+        assert_eq!(search.revision, Some((2, false)));
+        let completion = search
+            .task
+            .as_ref()
+            .unwrap()
+            .receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(completion.rows, [(2, 0)]);
     }
 
     #[test]
@@ -822,7 +930,7 @@ mod tests {
         tree.branches[2].nodes = vec![file("child", 24, 5), file("unique", 8, 0)];
         let selected = [(1, 0), (1, 1), (2, 0), (2, 1)].into_iter().collect();
         assert_eq!(
-            totals(&tree, &selected, &AtomicBool::new(false)),
+            totals(TreeView::Fixture(&tree), &selected, &AtomicBool::new(false)),
             Some((32, 2))
         );
     }

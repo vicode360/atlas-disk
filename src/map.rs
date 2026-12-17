@@ -510,7 +510,8 @@ impl Scene<'_> {
                 .and_then(|s| s.matches.as_ref())
                 .is_some_and(|marks| {
                     if t.slot == usize::MAX {
-                        !marks.omitted(d, |slot| v.iter().any(|tile| tile.slot == slot))
+                        let visible: HashSet<_> = v.iter().map(|tile| tile.slot).collect();
+                        !marks.omitted(d, |slot| visible.contains(&slot))
                     } else {
                         !marks.related((d, t.slot))
                     }
