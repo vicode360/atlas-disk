@@ -10,6 +10,88 @@ pub const WHITE: Color32 = Color32::WHITE;
 pub const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub dark: bool,
+    pub paper: Color32,
+    pub panel: Color32,
+    pub ink: Color32,
+    pub sub: Color32,
+    pub blue: Color32,
+    pub line: Color32,
+    pub raised: Color32,
+    pub hover: Color32,
+    pub accent: Color32,
+    pub danger: Color32,
+}
+pub fn colors(dark: bool) -> Palette {
+    if dark {
+        Palette {
+            dark,
+            paper: rgb(13, 18, 27),
+            panel: rgb(22, 29, 42),
+            ink: rgb(235, 241, 252),
+            sub: rgb(170, 188, 210),
+            blue: rgb(127, 184, 255),
+            line: rgb(54, 70, 94),
+            raised: rgb(34, 46, 65),
+            hover: rgb(42, 63, 91),
+            accent: rgb(48, 102, 215),
+            danger: rgb(255, 145, 145),
+        }
+    } else {
+        Palette {
+            dark,
+            paper: PAPER,
+            panel: WHITE,
+            ink: INK,
+            sub: SUB,
+            blue: BLUE,
+            line: LINE,
+            raised: rgb(235, 242, 253),
+            hover: rgb(220, 234, 255),
+            accent: BLUE,
+            danger: rgb(168, 36, 52),
+        }
+    }
+}
+pub fn settings_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Atlas").join("theme.txt"))
+}
+pub fn preferred_dark() -> bool {
+    settings_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .is_none_or(|s| s.trim() != "light")
+}
+pub fn switch_theme(ui: &Ui, r: Rect, dark: bool) -> bool {
+    let c = colors(dark);
+    let p = ui.painter();
+    let res = ui
+        .interact(r, Id::new("toggle_theme"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let active = res.hovered() || res.has_focus();
+    let bg = if active { c.hover } else { c.panel };
+    p.rect_filled(r, 7., bg);
+    border(p, r, 7, if active { c.blue } else { c.line });
+    let o = r.center();
+    if dark {
+        let sun = rgb(255, 211, 122);
+        p.circle_stroke(o, 4.3, Stroke::new(1.6_f32, sun));
+        for i in 0..8 {
+            let v = Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
+            p.line_segment([o + v * 6.7, o + v * 9.2], Stroke::new(1.5_f32, sun));
+        }
+    } else {
+        p.circle_filled(o, 8.6, c.blue);
+        p.circle_filled(o + vec2(3.6, -3.6), 7.4, bg);
+    }
+    res.on_hover_text(if dark {
+        "Usar tema claro"
+    } else {
+        "Usar tema escuro"
+    })
+    .clicked()
+}
 pub fn fonts(ctx: &Context) {
     let mut f = FontDefinitions::default();
     let mut fallback = f.families[&FontFamily::Proportional].clone();
@@ -28,23 +110,36 @@ pub fn fonts(ctx: &Context) {
     f.families
         .insert(FontFamily::Name("strong".into()), fallback);
     ctx.set_fonts(f);
+    apply_theme(ctx, preferred_dark());
+}
+pub fn apply_theme(ctx: &Context, dark: bool) {
+    let c = colors(dark);
     ctx.style_mut(|s| {
-        s.visuals = Visuals::light();
-        s.visuals.panel_fill = PAPER;
-        s.visuals.window_fill = WHITE;
-        s.visuals.override_text_color = Some(INK);
-        s.visuals.selection.bg_fill = rgb(187, 215, 255);
+        s.visuals = if dark {
+            Visuals::dark()
+        } else {
+            Visuals::light()
+        };
+        s.visuals.panel_fill = c.paper;
+        s.visuals.window_fill = c.panel;
+        s.visuals.override_text_color = Some(c.ink);
+        s.visuals.selection.bg_fill = if dark {
+            rgb(40, 79, 132)
+        } else {
+            rgb(187, 215, 255)
+        };
+        s.visuals.hyperlink_color = c.blue;
         s.spacing.button_padding = vec2(12., 7.);
         s.interaction.tooltip_delay = 0.32;
         s.text_styles.insert(TextStyle::Heading, font(18., true));
         s.text_styles.insert(TextStyle::Body, font(14., false));
         s.text_styles.insert(TextStyle::Button, font(14., true));
-        s.visuals.widgets.noninteractive.bg_fill = rgb(234, 241, 252);
-        s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
-        s.visuals.widgets.inactive.weak_bg_fill = rgb(232, 240, 255);
-        s.visuals.widgets.hovered.weak_bg_fill = rgb(215, 230, 255);
+        s.visuals.widgets.noninteractive.bg_fill = c.raised;
+        s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, c.line);
+        s.visuals.widgets.inactive.weak_bg_fill = c.raised;
+        s.visuals.widgets.hovered.weak_bg_fill = c.hover;
         s.visuals.window_corner_radius = CornerRadius::same(10);
-        s.visuals.window_stroke = Stroke::new(1.0_f32, LINE);
+        s.visuals.window_stroke = Stroke::new(1.0_f32, c.line);
         s.spacing.window_margin = Margin::same(14);
     });
 }
@@ -139,8 +234,9 @@ pub fn icon(p: &Painter, r: Rect, name: &str, c: Color32) {
     };
     match name {
         "brand" => {
+            let primary = c;
             for (x, y, w, h, col) in [
-                (0., 0., 10., 24., BLUE),
+                (0., 0., 10., 24., primary),
                 (12., 0., 12., 10., rgb(85, 150, 255)),
                 (12., 12., 12., 12., rgb(31, 61, 134)),
             ] {
@@ -198,6 +294,7 @@ pub fn icon(p: &Painter, r: Rect, name: &str, c: Color32) {
     }
 }
 pub fn button(ui: &Ui, r: Rect, glyph: &str, txt: &str, primary: bool) -> bool {
+    let c = colors(ui.visuals().dark_mode);
     let resp = ui
         .interact(r, ui.id().with((glyph, txt)), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
@@ -211,16 +308,16 @@ pub fn button(ui: &Ui, r: Rect, glyph: &str, txt: &str, primary: bool) -> bool {
     let r = r.shrink2(vec2(pressed * 1.6, pressed * 1.2));
     let (bg, fg) = match (primary, hover) {
         (true, true) => (rgb(16, 66, 171), WHITE),
-        (true, false) => (BLUE, WHITE),
-        (false, true) => (rgb(226, 237, 255), BLUE),
-        _ => (WHITE, INK),
+        (true, false) => (c.accent, WHITE),
+        (false, true) => (c.hover, c.blue),
+        _ => (c.panel, c.ink),
     };
     p.rect_filled(r, 6., bg);
     if !primary {
-        border(p, r, 6, if hover { BLUE } else { LINE });
+        border(p, r, 6, if hover { c.blue } else { c.line });
     }
     if resp.has_focus() {
-        border(p, r.expand(2.), 8, BLUE);
+        border(p, r.expand(2.), 8, c.blue);
     }
     icon(
         p,
@@ -314,13 +411,14 @@ pub enum Pick {
     Folder,
 }
 pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick>> {
+    let c = colors(ui.visuals().dark_mode);
     let vp = ui.max_rect();
     let w = (vp.width() - 64.).min(594.);
     let x = vp.center().x - w / 2.;
     let h = (disks.len() as f32 * 87. + 204.).min(vp.height() - 32.);
     let y = (vp.center().y - h / 2.).max(16.);
     let p = ui.painter().clone();
-    icon(&p, rect(x, y, 24., 24.), "brand", BLUE);
+    icon(&p, rect(x, y, 24., 24.), "brand", c.blue);
     label(
         &p,
         pos2(x + 34., y + 10.),
@@ -328,7 +426,7 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
         "Atlas",
         21.,
         true,
-        INK,
+        c.ink,
     );
     label(
         &p,
@@ -337,16 +435,16 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
         "Escolha um disco ou uma pasta",
         30.,
         true,
-        INK,
+        c.ink,
     );
     label(
         &p,
         pos2(x, y + 96.),
         Align2::LEFT_TOP,
-        "Você também pode arrastar uma pasta para cá. A análise é somente leitura.",
+        "Clique em um disco ou arraste uma pasta para esta janela.",
         15.,
         false,
-        SUB,
+        c.sub,
     );
     let mut choice = None;
     let box_r = rect(x - 3., y + 137., w + 6., h - 195.);
@@ -391,13 +489,13 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                     let mut brush = ui.painter().clone();
                     brush.set_opacity(0.5 + k * 0.5);
                     let p = &brush;
-                    p.rect_filled(r, 9., if active { rgb(236, 244, 255) } else { WHITE });
-                    border(p, r, 9, if active { BLUE } else { LINE });
+                    p.rect_filled(r, 9., if active { c.hover } else { c.panel });
+                    border(p, r, 9, if active { c.blue } else { c.line });
                     let center = r.left_center() + vec2(37., 0.);
                     p.rect_filled(
                         Rect::from_center_size(center, Vec2::splat(44.)),
                         9.,
-                        rgb(230, 239, 255),
+                        c.raised,
                     );
                     icon(
                         p,
@@ -406,7 +504,7 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                             vec2(26. + press * 2., 26. - press * 2. + lift),
                         ),
                         "drive",
-                        BLUE,
+                        c.blue,
                     );
                     let l = r.left() + 77.;
                     let right = r.right() - 52.;
@@ -416,7 +514,7 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                         &d.title,
                         17.,
                         true,
-                        INK,
+                        c.ink,
                         false,
                     );
                     let detail = if d.capacity > 0 {
@@ -435,10 +533,10 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                         detail,
                         14.,
                         false,
-                        SUB,
+                        c.sub,
                     );
                     let rail = rect(l, r.top() + 49., right - l - 99., 6.);
-                    p.rect_filled(rail, 3., rgb(224, 232, 245));
+                    p.rect_filled(rail, 3., c.line);
                     if d.capacity > 0 {
                         label(
                             p,
@@ -447,7 +545,7 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                             format!("{} usados", percent(d.used, d.capacity)),
                             13.,
                             true,
-                            SUB,
+                            c.sub,
                         );
                         p.rect_filled(
                             Rect::from_min_size(
@@ -455,7 +553,7 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                                 vec2(k * rail.width() * d.used as f32 / d.capacity as f32, 6.),
                             ),
                             3.,
-                            BLUE,
+                            c.blue,
                         );
                     }
                     icon(
@@ -466,7 +564,7 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                             Vec2::splat(18.),
                         ),
                         "arrow",
-                        if active { BLUE } else { SUB },
+                        if active { c.blue } else { c.sub },
                     );
                     if resp.clicked() {
                         choice = Some(Some(Pick::Disk(d.clone())))

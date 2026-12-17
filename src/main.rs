@@ -105,6 +105,7 @@ impl Job {
         self.details = open && !ctx.input(|i| i.key_pressed(Key::Escape));
     }
     fn details_body(&self, ui: &mut Ui) {
+        let c = colors(ui.visuals().dark_mode);
         let errors = self.stats.errors.load(Relaxed);
         let skipped = self.stats.skipped.load(Relaxed);
         let used = self.drive.used;
@@ -116,7 +117,7 @@ impl Job {
         ui.label(
             RichText::new(format!("{} mapeados", size(self.bytes)))
                 .font(font(21., true))
-                .color(BLUE),
+                .color(c.blue),
         );
         if used > 0 {
             ui.label(format!(
@@ -129,7 +130,7 @@ impl Job {
         ui.add_space(7.);
         ui.label("Os blocos dividem todo o mapa entre os itens encontrados. A porcentagem em cada bloco indica sua parcela desse total.");
         ui.add_space(5.);
-        ui.label(RichText::new(format!("{} pontos de reanálise ignorados. Permissões e metadados também podem afetar a contagem.",group(skipped as u64))).color(SUB));
+        ui.label(RichText::new(format!("{} pontos de reanálise ignorados. Permissões e metadados também podem afetar a contagem.",group(skipped as u64))).color(c.sub));
         if errors == 0 {
             return;
         }
@@ -182,7 +183,7 @@ impl Job {
                     let (r, resp) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::click());
                     if resp.hovered() || resp.has_focus() {
-                        ui.painter().rect_filled(r, 4., PAPER);
+                        ui.painter().rect_filled(r, 4., c.paper);
                     }
                     if resp.clicked() {
                         ui.ctx().copy_text(name.clone());
@@ -193,7 +194,7 @@ impl Job {
                         &name,
                         14.,
                         true,
-                        INK,
+                        c.ink,
                         false,
                     );
                     fit(
@@ -202,7 +203,7 @@ impl Job {
                         reason,
                         13.,
                         false,
-                        SUB,
+                        c.sub,
                         false,
                     );
                     resp.on_hover_cursor(CursorIcon::PointingHand)
@@ -266,6 +267,7 @@ struct Listing {
 }
 impl Listing {
     fn show(&mut self, ctx: &Context, job: &mut Job) -> bool {
+        let c = colors(ctx.style().visuals.dark_mode);
         let mut showing = true;
         let mut dest = None;
         let mut act = None;
@@ -332,7 +334,7 @@ impl Listing {
                 let search = ui.add(
                     TextEdit::singleline(&mut self.query)
                         .margin(Margin::symmetric(10, 7))
-                        .background_color(PAPER)
+                        .background_color(c.paper)
                         .desired_width(f32::INFINITY)
                         .hint_text("Filtrar nesta pasta   ·   Ctrl+F"),
                 );
@@ -341,9 +343,9 @@ impl Listing {
                     search.rect,
                     5,
                     if self.focus || search.has_focus() {
-                        BLUE
+                        c.blue
                     } else {
-                        LINE
+                        c.line
                     },
                 );
                 if self.focus {
@@ -362,7 +364,7 @@ impl Listing {
                         .sort_unstable_by_key(|&i| std::cmp::Reverse(list[i].size));
                 }
                 ui.label(
-                    RichText::new(format!("{} itens", group(self.order.len() as u64))).color(SUB),
+                    RichText::new(format!("{} itens", group(self.order.len() as u64))).color(c.sub),
                 );
                 if self.order.is_empty() {
                     if self.query.is_empty() {
@@ -388,7 +390,7 @@ impl Listing {
                                 Sense::click(),
                             );
                             if rs.hovered() || rs.has_focus() {
-                                ui.painter().rect_filled(r, 4., rgb(228, 239, 255));
+                                ui.painter().rect_filled(r, 4., c.hover);
                             }
                             if rs.clicked() {
                                 if n.dir > 0 {
@@ -405,7 +407,7 @@ impl Listing {
                                         Vec2::splat(16.),
                                     ),
                                     "folder",
-                                    BLUE,
+                                    c.blue,
                                 );
                             }
                             fit(
@@ -414,7 +416,7 @@ impl Listing {
                                 &n.name,
                                 14.,
                                 false,
-                                INK,
+                                c.ink,
                                 false,
                             );
                             label(
@@ -424,7 +426,7 @@ impl Listing {
                                 size(n.size),
                                 14.,
                                 true,
-                                SUB,
+                                c.sub,
                             );
                             rs.on_hover_cursor(CursorIcon::PointingHand)
                                 .on_hover_text(format!("{}\n{} bytes", n.name, group(n.size)));
@@ -506,7 +508,33 @@ impl Atlas {
             ..Default::default()
         }
     }
+    fn change_theme(ctx: &Context, dark: bool) {
+        apply_theme(ctx, dark);
+        if let Some(p) = settings_path() {
+            if let Some(parent) = p.parent() {
+                if std::fs::create_dir_all(parent).is_ok() {
+                    let _ = std::fs::write(p, if dark { "dark" } else { "light" });
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
     fn workspace(&mut self, ui: &mut Ui, ctx: &Context, start: &mut Option<Drive>) {
+        let c = colors(ui.visuals().dark_mode);
+        let w = ui.max_rect().width();
+        let tr = if self.picking {
+            rect(w - 55., 14., 36., 36.)
+        } else {
+            rect(w - 430., 14., 36., 34.)
+        };
+        let change = if self.picking {
+            switch_theme(ui, tr, c.dark)
+        } else {
+            false
+        };
+        if change {
+            Self::change_theme(ctx, !c.dark);
+        }
         let mut select = false;
 
         if self.picking {
@@ -540,8 +568,11 @@ impl Atlas {
         let h = screen.height();
         let p = ui.painter().clone();
         let compact = w < 940.;
-        p.rect_filled(rect(0., 0., w, 62.), 0, WHITE);
-        icon(&p, rect(18., 19., 24., 24.), "brand", BLUE);
+        p.rect_filled(rect(0., 0., w, 62.), 0, c.panel);
+        if switch_theme(ui, tr, c.dark) {
+            Self::change_theme(ctx, !c.dark);
+        }
+        icon(&p, rect(18., 19., 24., 24.), "brand", c.blue);
         label(
             &p,
             pos2(51., 29.),
@@ -549,11 +580,11 @@ impl Atlas {
             "Atlas",
             20.,
             true,
-            INK,
+            c.ink,
         );
         p.line_segment(
             [pos2(116., 17.), pos2(116., 45.)],
-            Stroke::new(1.0_f32, LINE),
+            Stroke::new(1.0_f32, c.line),
         );
         let x = w - 16.;
         if button(
@@ -591,7 +622,7 @@ impl Atlas {
         ) {
             select = true;
         }
-        let title = rect(134., 6., x - 369. - 147., 25.);
+        let title = rect(134., 6., x - 415. - 147., 25.);
         let folder_name = if j.drive.capacity == 0 {
             j.drive
                 .path
@@ -601,7 +632,7 @@ impl Atlas {
         } else {
             &j.drive.title
         };
-        fit(&p, title, folder_name, 17., true, INK, false);
+        fit(&p, title, folder_name, 17., true, c.ink, false);
         let summary = if j.drive.capacity > 0 && compact {
             format!(
                 "{} livres de {}",
@@ -624,7 +655,7 @@ impl Atlas {
             &summary,
             13.,
             false,
-            SUB,
+            c.sub,
             false,
         );
         ui.interact(title, Id::new("root_info"), Sense::hover())
@@ -640,22 +671,42 @@ impl Atlas {
             "Concluída"
         };
         let status_color = if j.failed || stopped {
-            rgb(157, 70, 20)
+            if c.dark {
+                rgb(255, 191, 124)
+            } else {
+                rgb(157, 70, 20)
+            }
         } else if active {
-            BLUE
+            c.blue
         } else {
-            rgb(9, 110, 82)
+            if c.dark {
+                rgb(119, 237, 197)
+            } else {
+                rgb(9, 110, 82)
+            }
         };
         let pill = rect(14., y - 13., if stopped { 122. } else { 108. }, 26.);
         p.rect_filled(
             pill,
             13.,
             if !active && !stopped && !j.failed {
-                rgb(215, 244, 233)
+                if c.dark {
+                    rgb(21, 58, 51)
+                } else {
+                    rgb(215, 244, 233)
+                }
             } else if j.failed || stopped {
-                rgb(255, 233, 208)
+                if c.dark {
+                    rgb(65, 44, 30)
+                } else {
+                    rgb(255, 233, 208)
+                }
             } else {
-                rgb(220, 234, 255)
+                if c.dark {
+                    rgb(29, 54, 92)
+                } else {
+                    rgb(220, 234, 255)
+                }
             },
         );
         if active {
@@ -686,7 +737,7 @@ impl Atlas {
             format!("{} mapeados", size(j.bytes)),
             14.,
             true,
-            INK,
+            c.ink,
         );
         let mut end_x = mapped.right();
         if used > 0 {
@@ -704,12 +755,12 @@ impl Atlas {
             } else {
                 j.coverage = target;
             }
-            p.rect_filled(rail, 3., rgb(213, 225, 242));
+            p.rect_filled(rail, 3., c.line);
             if j.coverage > 0. {
                 p.rect_filled(
                     Rect::from_min_size(rail.min, vec2(j.coverage * rail_w, 6.)),
                     3.,
-                    BLUE,
+                    c.blue,
                 );
             }
             let ratio = percent(j.bytes, used);
@@ -720,7 +771,7 @@ impl Atlas {
                 format!("{ratio} do espaço usado"),
                 14.,
                 false,
-                SUB,
+                c.sub,
             )
             .right();
         }
@@ -733,10 +784,10 @@ impl Atlas {
             &p,
             rect(end_x + 6., y - 7., 14., 14.),
             "close",
-            if high { BLUE } else { SUB },
+            if high { c.blue } else { c.sub },
         );
         if high {
-            border(&p, summary, 6, LINE);
+            border(&p, summary, 6, c.line);
         }
         if link.clicked() {
             j.details = true;
@@ -760,7 +811,7 @@ impl Atlas {
             info,
             14.,
             false,
-            SUB,
+            c.sub,
         );
 
         let r = rect(12., 108., w - 24., h - 149.);
@@ -768,7 +819,16 @@ impl Atlas {
             ui.set_clip_rect(r);
             j.map.draw(ui, r, j.bytes, active, self.motion);
         });
-        border(&p, r, 0, rgb(121, 154, 198));
+        border(
+            &p,
+            r,
+            0,
+            if c.dark {
+                rgb(56, 89, 129)
+            } else {
+                rgb(121, 154, 198)
+            },
+        );
         let bottom = h - 21.;
         let mut hint = if j.map.zoom > 1.01 {
             format!(
@@ -814,14 +874,26 @@ impl Atlas {
                 .interact(status, Id::new("errors"), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
             let high = info.hovered() || info.has_focus();
-            let fg = if errors > 0 { rgb(136, 66, 12) } else { SUB };
+            let fg = if errors > 0 {
+                if c.dark {
+                    rgb(255, 200, 132)
+                } else {
+                    rgb(136, 66, 12)
+                }
+            } else {
+                c.sub
+            };
             p.rect_filled(
                 status,
                 6.,
                 if errors > 0 {
-                    rgb(255, 238, 213)
+                    if c.dark {
+                        rgb(64, 46, 29)
+                    } else {
+                        rgb(255, 238, 213)
+                    }
                 } else {
-                    rgb(230, 237, 247)
+                    c.raised
                 },
             );
             if high {
@@ -848,13 +920,13 @@ impl Atlas {
             "Arquivos",
             13.,
             true,
-            SUB,
+            c.sub,
         );
         for (i, n) in [1, 2, 10, 100, 1000, 10000, 100000].into_iter().enumerate() {
             p.rect_filled(
                 rect(lx + 64. + i as f32 * 17., bottom - 5., 16., 11.),
                 1.,
-                tint(n).0,
+                tint(n, c.dark).0,
             );
         }
         ui.interact(rect(lx,bottom-13.,193.,26.),Id::new("legend"),Sense::hover()).on_hover_text("Área = espaço alocado em base 1024\nAzul mais escuro = mais arquivos\n1  /  2–9  /  10–99  /  100–999  /  1 mil  /  10 mil  /  100 mil ou mais\nAs porcentagens dentro dos blocos usam o total mapeado.");
@@ -864,7 +936,7 @@ impl Atlas {
             &hint,
             13.,
             false,
-            SUB,
+            c.sub,
             false,
         );
         if select {
@@ -908,6 +980,7 @@ impl Atlas {
         }
     }
     fn render(&mut self, ctx: &Context) {
+        let c = colors(ctx.style().visuals.dark_mode);
         let mut start = None;
 
         if let Some(j) = &mut self.job {
@@ -919,7 +992,7 @@ impl Atlas {
             }
         }
         CentralPanel::default()
-            .frame(Frame::NONE.fill(PAPER))
+            .frame(Frame::NONE.fill(c.paper))
             .show(ctx, |ui| self.workspace(ui, ctx, &mut start));
         if let Some(j) = &mut self.job {
             if j.details && !self.picking {

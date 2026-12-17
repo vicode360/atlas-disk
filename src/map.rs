@@ -341,7 +341,7 @@ impl Map {
                 },
                 16.,
                 true,
-                SUB,
+                colors(ui.visuals().dark_mode).sub,
             );
             return;
         }
@@ -357,6 +357,7 @@ impl Map {
             origin: Vec2::splat(0.5),
             total: actual,
             alpha: 1.,
+            dark: ui.visuals().dark_mode,
         };
         scene.paint(ROOT, canvas, 0);
         if let Some(b) = scene.small {
@@ -408,7 +409,20 @@ fn partition(v: &[Tile], r: Rect, sum: f64, clip: Rect, f: &mut impl FnMut(&Tile
     partition(&v[..cut], left, a, clip, f);
     partition(&v[cut..], right, sum - a, clip, f);
 }
-pub fn tint(files: u64) -> (Color32, Color32) {
+pub fn tint(files: u64, dark: bool) -> (Color32, Color32) {
+    if dark {
+        let bg = match files {
+            0..=1 => rgb(52, 101, 135),
+            2..=9 => rgb(45, 91, 130),
+            10..=99 => rgb(39, 81, 125),
+            100..=999 => rgb(34, 72, 118),
+            1_000..=9_999 => rgb(32, 63, 109),
+            10_000..=99_999 => rgb(27, 54, 94),
+            100_000..=999_999 => rgb(23, 44, 76),
+            _ => rgb(18, 35, 60),
+        };
+        return (bg, WHITE);
+    }
     match files {
         0..=1 => (rgb(221, 237, 255), INK),
         2..=9 => (rgb(195, 223, 255), INK),
@@ -421,6 +435,7 @@ pub fn tint(files: u64) -> (Color32, Color32) {
     }
 }
 struct Scene<'a> {
+    dark: bool,
     total: u64,
     small: Option<Rect>,
     alpha: f32,
@@ -439,7 +454,7 @@ impl Scene<'_> {
         let sum = v.iter().map(|t| t.weight).sum();
         partition(v, r, sum, self.clip, &mut |t, b| {
             let n = &t.n;
-            let (bg, fg) = tint(n.files);
+            let (bg, fg) = tint(n.files, self.dark);
             let mut p = self.ui.painter_at(self.clip);
             let mut alpha = self.alpha;
             if let Some(f) = self.folds.get(&d) {
@@ -529,7 +544,7 @@ impl Scene<'_> {
                                 } else {
                                     "Clique para expandir aqui"
                                 })
-                                .color(SUB),
+                                .color(colors(self.dark).sub),
                             );
                         } else if t.slot == usize::MAX {
                             ui.label("Clique para listar");
@@ -541,6 +556,8 @@ impl Scene<'_> {
             }
             let edge = if hover {
                 rgb(251, 176, 59)
+            } else if self.dark {
+                rgb(82, 121, 165)
             } else if fg == WHITE {
                 rgb(162, 197, 239)
             } else {
