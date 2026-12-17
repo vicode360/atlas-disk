@@ -1,0 +1,88 @@
+name: Atlas CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 MSVC
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Require the checked-in dependency lock
+        run: git ls-files --error-unmatch -- Cargo.lock
+      - name: Install stable Rust for x64 MSVC
+        run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component clippy,rustfmt --no-self-update
+      - name: Check links and bilingual examples
+        run: ./.github/scripts/check-docs.ps1
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --release --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked --release --all-targets
+      - name: Exercise real removal only in the disposable hosted VM
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 4
+        run: |
+          $log = cargo test --locked --release --bin Atlas removal::tests::disposable_ -- --ignored --test-threads=1 --nocapture
+          $log
+          if ($LASTEXITCODE -ne 0 -or -not ($log -match 'test result: ok. 2 passed')) {
+            throw 'Expected both real NTFS fixtures to pass on disposable data.'
+          }
+      - name: Require EN and PT-BR regression coverage
+        run: |
+          $log = cargo test --locked --release --bin Atlas -- lang::tests::
+          $log
+          if ($LASTEXITCODE -ne 0 -or -not ($log -cmatch '^test lang::tests::(english_default_and_portuguese_numbers|english_and_brazilian_portuguese) \.\.\. ok$')) {
+            throw 'The bilingual regression test did not run and pass.'
+          }
+      - name: Build the application
+        run: cargo build --locked --release --bin Atlas
+      - name: Exercise the benchmark on one synthetic file
+        run: |
+          $fixture = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))
+          $data = [byte[]]::new(65536)
+          [Random]::new(42).NextBytes($data)
+          [IO.File]::WriteAllBytes((Join-Path $fixture.FullName 'example.bin'), $data)
+          $lines = cargo run --locked --release --bin bench -- $fixture.FullName 1 4 10
+          $lines
+          if ($LASTEXITCODE -ne 0) { throw 'Benchmark failed.' }
+          foreach ($threads in 1, 4, 10) {
+            if (-not ($lines -match "^threads=$threads .*files=1 dirs=1 errors=0 skipped=0 bytes=[1-9][0-9]*$")) {
+              throw "Unexpected scan counts for $threads threads."
+            }
+          }
+      - name: Reject lockfile drift
+        run: git diff --exit-code -- Cargo.lock
+
+  audit:
+    name: Windows dependency policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned policy checker
+        run: cargo +stable install --locked --version '=0.22.3' cargo-deny
+      - name: Check advisories and licenses for the Windows target
+        run: pwsh -NoProfile -File ./.github/scripts/check-dependencies.ps1
