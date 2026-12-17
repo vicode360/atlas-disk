@@ -1,5 +1,7 @@
 # Atlas 0.5 para Windows x64
 
+[Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
+
 A interface abre em inglês. Clique em **EN** para mudar para português e em **PT** para voltar ao inglês. A escolha é salva em `%LOCALAPPDATA%\Atlas\language.txt`.
 
 Execute Atlas.exe e clique em um disco. Para analisar só uma pasta, use Escolher pasta ou arraste-a até a janela. A varredura não altera os arquivos. O tema escuro é o padrão. Clique no sol ou na lua para alternar entre claro e escuro. O aplicativo grava a preferência em `%LOCALAPPDATA%\Atlas\theme.txt`. A animação respeita a preferência de efeitos do Windows ao iniciar.

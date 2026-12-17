@@ -1,6 +1,6 @@
 # Atlas 0.5
 
-A live disk map for Windows x64, built with Rust and egui. [Português](README.pt-BR.md)
+A live disk map for Windows x64, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
 
 Open **Atlas.exe** and pick a drive, choose a folder, or drop a folder onto the window. Scans are read-only. English and dark mode are the defaults. Click **EN** to switch to Portuguese or **PT** to restore English. Language and theme preferences are saved under `%LOCALAPPDATA%\Atlas`.
 
