@@ -68,6 +68,7 @@ pub struct Tree {
     pub size: u64,
     pub files: u64,
     pub dirs: usize,
+    pub(crate) links: HashSet<u64>,
 }
 pub type Shared = RwLock<Tree>;
 thread_local! {static BUF:RefCell<Vec<u64>>=RefCell::new(vec![0;8192]);}
@@ -197,6 +198,111 @@ fn walk(
         .for_each(|(child, p, key)| walk(&p, child, s, tx, depth + 1, key));
 }
 impl Tree {
+    // Directory index entries of distinct hard links can retain different
+    // allocation and time values after writing through only one alias. Ask
+    // the currently pinned file for common metadata and give one stable
+    // pathname (rather than the first parallel enumeration) the allocation.
+    fn settle_links(&mut self, root: &Path, stats: &Stats) {
+        if self.links.is_empty() {
+            return;
+        }
+        let Some(anchor) = self.anchor.clone() else {
+            return;
+        };
+        let Some(root_key) = anchor.chain.last().copied() else {
+            return;
+        };
+        let mut aliases =
+            std::collections::HashMap::<u64, Vec<(usize, usize, std::path::PathBuf)>>::new();
+        for (branch, b) in self.branches.iter().enumerate().skip(ROOT) {
+            if stats.cancel.load(Relaxed) {
+                return;
+            }
+            for (slot, n) in b
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| n.dir == 0 && self.links.contains(&n.identity))
+            {
+                let mut current = branch;
+                let mut parts = vec![n.name.as_ref()];
+                while let Some((parent, offset)) = self.branches[current].parent {
+                    parts.push(self.branches[parent].nodes[offset].name.as_ref());
+                    current = parent;
+                }
+                let mut full = root.to_owned();
+                full.extend(parts.into_iter().rev());
+                aliases
+                    .entry(n.identity)
+                    .or_default()
+                    .push((branch, slot, full));
+            }
+        }
+        for (id, mut group) in aliases {
+            if stats.cancel.load(Relaxed) {
+                return;
+            }
+            group.sort_unstable_by(|a, b| a.2.cmp(&b.2));
+            let key = Key {
+                volume: root_key.volume,
+                id,
+                directory: false,
+            };
+            let info = group.iter().find_map(|(_, _, path)| {
+                use std::os::windows::fs::MetadataExt;
+                let handle = identity::attributes(path).ok()?;
+                if Key::read(&handle).ok()? != key || !anchor.matches(path, &handle) {
+                    return None;
+                }
+                let mut data = FILE_STANDARD_INFO::default();
+                // SAFETY: output exactly matches the info class and the handle remains live.
+                if unsafe {
+                    GetFileInformationByHandleEx(
+                        handle.as_raw_handle(),
+                        FileStandardInfo,
+                        std::ptr::from_mut(&mut data).cast(),
+                        size_of::<FILE_STANDARD_INFO>() as u32,
+                    )
+                } == 0
+                {
+                    return None;
+                }
+                if data.DeletePending || data.NumberOfLinks < 2 {
+                    return None;
+                }
+                let mtime = i64::try_from(handle.metadata().ok()?.last_write_time()).ok()?;
+                Some((data.AllocationSize.max(0) as u64, mtime))
+            });
+            let Some((allocated, modified)) = info else {
+                for (branch, _, path) in group {
+                    self.branches[branch].fully_enumerated = false;
+                    stats.issue(&path, "Hard link allocation could not be verified");
+                }
+                continue;
+            };
+            // First undo attribution from progressive merging for every alias.
+            for (branch, slot, _) in &group {
+                let n = &mut self.branches[*branch].nodes[*slot];
+                let before = std::mem::take(&mut n.size);
+                n.allocated = allocated;
+                n.modified = modified;
+                self.move_bytes(*branch, before, 0);
+            }
+            let (branch, slot, _) = group[0];
+            self.branches[branch].nodes[slot].size = allocated;
+            self.move_bytes(branch, 0, allocated);
+        }
+    }
+
+    fn move_bytes(&mut self, mut branch: usize, before: u64, after: u64) {
+        self.size = self.size - before + after;
+        while let Some((parent, slot)) = self.branches[branch].parent {
+            let n = &mut self.branches[parent].nodes[slot];
+            n.size = n.size - before + after;
+            branch = parent;
+        }
+    }
+
     fn merge(&mut self, (id, rows, verified): Batch, seen: &mut HashSet<i64>) {
         let mut bytes = 0;
         let mut count = 0;
@@ -221,6 +327,7 @@ impl Tree {
                 let size = if row.id == 0 || seen.insert(row.id) {
                     row.size
                 } else {
+                    self.links.insert(row.id as u64);
                     0
                 };
                 bytes += size;
@@ -307,9 +414,169 @@ pub fn scan_bound(
         }
         drop(rx);
     });
-    tree.write().unwrap().complete = !s.cancel.load(Relaxed);
+    let mut tree = tree.write().unwrap();
+    if !s.cancel.load(Relaxed) {
+        tree.settle_links(path, s);
+    }
+    tree.complete = !s.cancel.load(Relaxed);
     true
 }
+
+// Re-read dirty subtrees with the same directory primitive as a full scan.
+// All untouched leaves come from the last complete tree. Rebuild allocation
+// attribution over the whole resulting set so hard links crossing branch
+// boundaries are counted once even when either link was renamed or removed.
+pub fn reconcile(
+    root: &Path,
+    old: &Tree,
+    parents: &std::collections::BTreeSet<std::path::PathBuf>,
+    anchor: &Anchor,
+    stats: &Stats,
+) -> Option<Tree> {
+    if !old.complete
+        || old.anchor.as_ref() != Some(anchor)
+        || Anchor::capture(root).as_ref() != Some(anchor)
+    {
+        return None;
+    }
+    let mut dirty = HashSet::new();
+    for path in parents {
+        let mut branch = ROOT;
+        for part in path.components() {
+            let std::path::Component::Normal(name) = part else {
+                return None;
+            };
+            let Some(child) = old
+                .branches
+                .get(branch)?
+                .nodes
+                .iter()
+                .find(|n| n.dir != 0 && name == std::ffi::OsStr::new(n.name.as_ref()))
+            else {
+                break;
+            };
+            branch = child.dir;
+        }
+        // If a directory no longer exists in the old tree, refresh the
+        // deepest old ancestor rather than trying to infer its children.
+        dirty.insert(branch);
+    }
+    if dirty.is_empty() {
+        return None;
+    }
+    let mut fresh = Tree {
+        anchor: Some(anchor.clone()),
+        ..Tree::default()
+    };
+    fresh.branches.resize_with(ROOT + 1, Branch::default);
+    struct Rebuild<'a> {
+        old: &'a Tree,
+        fresh: &'a mut Tree,
+        dirty: HashSet<usize>,
+        allocated: HashSet<i64>,
+        sightings: std::collections::HashMap<i64, bool>,
+        next: usize,
+        volume: u64,
+        stats: &'a Stats,
+    }
+    impl Rebuild<'_> {
+        fn branch(
+            &mut self,
+            path: &mut std::path::PathBuf,
+            id: usize,
+            old_id: usize,
+            key: Key,
+            forced: bool,
+            depth: usize,
+        ) -> Option<()> {
+            if self.stats.cancel.load(Relaxed) || depth > 512 {
+                return None;
+            }
+            let read = forced || self.dirty.contains(&old_id);
+            let mut rows = Vec::new();
+            let verified = if read {
+                let mut verified = true;
+                list(path, self.stats, &mut rows, Some(key), &mut verified).ok()?;
+                if self.stats.cancel.load(Relaxed) {
+                    return None;
+                }
+                verified
+            } else {
+                let old = self.old.branches.get(old_id)?;
+                rows = old
+                    .nodes
+                    .iter()
+                    .map(|n| Raw {
+                        name: n.name.clone(),
+                        size: n.allocated,
+                        id: n.identity as i64,
+                        modified: n.modified,
+                        branch: n.dir,
+                    })
+                    .collect();
+                old.fully_enumerated
+            };
+            let mut children = Vec::new();
+            for n in &mut rows {
+                if n.branch != 0 {
+                    let slot = self.next;
+                    self.next = self.next.checked_add(1)?;
+                    children.push((slot, n.branch, n.name.clone(), n.id as u64));
+                    n.branch = slot;
+                } else if self
+                    .sightings
+                    .insert(n.id, read)
+                    .is_some_and(|was_read| was_read != read)
+                {
+                    // A change to one hard-link alias can also modify metadata or
+                    // allocated bytes on an alias outside the dirty subtree.
+                    // Freshly scan both before attributing bytes or exposing rows.
+                    return None;
+                }
+            }
+            self.fresh.merge((id, rows, verified), &mut self.allocated);
+            for (slot, child, name, identity) in children {
+                path.push(name.as_ref());
+                self.branch(
+                    path,
+                    slot,
+                    child,
+                    Key {
+                        volume: self.volume,
+                        id: identity,
+                        directory: true,
+                    },
+                    read,
+                    depth + 1,
+                )?;
+                path.pop();
+            }
+            Some(())
+        }
+    }
+    let key = *anchor.chain.last()?;
+    Rebuild {
+        old,
+        fresh: &mut fresh,
+        dirty,
+        allocated: HashSet::new(),
+        sightings: std::collections::HashMap::new(),
+        next: ROOT + 1,
+        volume: key.volume,
+        stats,
+    }
+    .branch(&mut root.to_path_buf(), ROOT, ROOT, key, false, 0)?;
+    if stats.cancel.load(Relaxed) || Anchor::capture(root).as_ref() != Some(anchor) {
+        return None;
+    }
+    fresh.settle_links(root, stats);
+    if stats.cancel.load(Relaxed) || Anchor::capture(root).as_ref() != Some(anchor) {
+        return None;
+    }
+    fresh.complete = true;
+    Some(fresh)
+}
+
 #[cfg(test)]
 mod verify {
     use super::*;

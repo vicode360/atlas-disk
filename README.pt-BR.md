@@ -1,4 +1,4 @@
-# Atlas 0.7.0-alpha.2 para Windows x64
+# Atlas 0.8.0-alpha.1 para Windows x64
 
 [Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
 
@@ -63,6 +63,13 @@ Pressione **Ctrl+K** para buscar na análise aberta. A lista inclui os arquivos 
 Combine termos: `*.mp4 >5GB`, `ext:pdf`, `"notas do projeto"` ou `age:<30d`. O tamanho compara bytes alocados; `GB` é decimal e `GiB`, binário. A idade usa a última modificação e a data de início mostrada na sintaxe da busca. `age:1y` significa pelo menos 365 dias.
 
 Use Ctrl para alternar itens, Shift para selecionar um intervalo, ou setas e Espaço nos resultados. A seleção serve para conferir e copiar caminhos, não para excluir. O total da pasta inclui os descendentes analisados e só conta uma vez a alocação de um arquivo com hard links e identidade conhecida.
+
+## Mapa ao vivo e camadas de cor (prévia)
+
+- Abra **Camadas e mapa ao vivo** e ative **Acompanhar esta origem** para esta sessão em NTFS local. O Atlas agrupa as mudanças e relê as pastas afetadas em segundo plano. Uma atualização perdida ou incompleta dispara nova varredura completa; F5 também solicita uma. O zoom e a posição do mapa são preservados quando possível. Se o volume ou a pasta não for mais o original, selecione novamente.
+- O modo ao vivo é só para consulta. Para remover um item, desative o modo ao vivo e pressione F5 para fazer uma nova varredura. Links físicos que aparecem em mais de um caminho contam uma vez; o Atlas usa o arquivo aberto para conferir os bytes alocados.
+- Escolha **Densidade**, **Tipo de arquivo** ou **Idade**. A área dos blocos continua representando bytes alocados. A legenda e as informações ao passar o cursor identificam as categorias. O Atlas respeita a preferência do Windows por menos animações ao iniciar e também oferece um controle na barra.
+- Os testes nativos do Windows usam arquivos sintéticos. A matriz completa de Windows 10/11, discos removíveis e validação visual e de acessibilidade ainda não foi concluída.
 
 ## Cache local opcional (prévia)
 

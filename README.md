@@ -1,4 +1,4 @@
-# Atlas 0.7.0-alpha.2
+# Atlas 0.8.0-alpha.1
 
 A live disk map for Windows x64, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
 
@@ -19,6 +19,13 @@ Press **Ctrl+K** to search the open scan. The results list includes files under 
 Combine terms: `*.mp4 >5GB`, `ext:pdf`, `"project notes"` or `age:<30d`. Sizes compare allocated bytes; `GB` is decimal, `GiB` is binary. Age uses the file or folder’s modification time and the scan start shown in Search syntax; `age:1y` means at least 365 days.
 
 Use Ctrl to toggle results, Shift to select a range, or the arrow keys and Space in the results. Inspect and copy paths without removing files. Folder totals include scanned descendants; each hard-linked file with a known identity contributes its allocation only once.
+
+## Live map and color layers (preview)
+
+- Open **Map layers and live updates**, then enable **Watch this location** for this session on local NTFS. Atlas groups changes and rereads affected folders in the background. A lost or incomplete update takes a full rescan; F5 also requests one. The map keeps zoom and pan where possible. If the volume or location is no longer the one Atlas opened, select it again.
+- Live mode is for inspection only. To use single-item removal, turn live mode off and press F5 for a fresh scan. Hard links visible at more than one path count once; Atlas uses handle metadata to verify their allocation.
+- Choose **Density**, **File type** or **Age**. Tile area still represents allocated bytes. The legend and hover information identify categories. Atlas respects the Windows reduced-motion preference at startup and also offers a toolbar control.
+- Native Windows tests use synthetic fixtures. A full Windows 10/11, removable-drive and visual/accessibility matrix has not been completed.
 
 ## Optional local cache (preview)
 

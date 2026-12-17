@@ -15,6 +15,107 @@ pub fn path_of(t: &Tree, base: &Path, mut d: usize) -> PathBuf {
     out.extend(parts.into_iter().rev());
     out
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layer {
+    #[default]
+    Density,
+    FileType,
+    Age,
+}
+
+const TINT_RANK: [u64; 6] = [1, 3, 12, 120, 1200, 12000];
+
+impl Layer {
+    pub const ALL: [Self; 3] = [Self::Density, Self::FileType, Self::Age];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Density => tr("Density", "Densidade"),
+            Self::FileType => tr("Type", "Tipo"),
+            Self::Age => tr("Age", "Idade"),
+        }
+    }
+
+    fn category(self, n: &Node, reference: i64) -> usize {
+        match self {
+            Self::Density => match n.files {
+                0..=1 => 0,
+                2..=9 => 1,
+                10..=99 => 2,
+                100..=999 => 3,
+                1000..=9999 => 4,
+                _ => 5,
+            },
+            Self::FileType if n.dir > 0 => 0,
+            Self::FileType => {
+                let extension = n
+                    .name
+                    .rsplit_once('.')
+                    .map_or(String::new(), |(_, ext)| ext.to_ascii_lowercase());
+                match extension.as_str() {
+                    "mp4" | "mkv" | "mp3" | "png" | "jpeg" | "jpg" | "webp" | "wav" | "mov" => 1,
+                    "txt" | "md" | "pdf" | "docx" | "csv" | "xlsx" | "pptx" => 2,
+                    "zip" | "7z" | "rar" | "gz" | "tar" | "iso" => 3,
+                    "exe" | "dll" | "sys" | "msi" | "rs" | "json" | "js" | "ts" | "ps1" | "py" => 4,
+                    _ => 5,
+                }
+            }
+            Self::Age if n.modified <= 0 || reference <= 0 => 0,
+            Self::Age => match reference.saturating_sub(n.modified).max(0) / 864_000_000_000 {
+                0..=6 => 1,
+                7..=29 => 2,
+                30..=179 => 3,
+                180..=364 => 4,
+                _ => 5,
+            },
+        }
+    }
+
+    fn description(self, n: usize) -> &'static str {
+        (match self {
+            Self::Density => [
+                tr("0 or 1 file", "0 ou 1 arquivo"),
+                tr("2–9 files", "2–9 arquivos"),
+                tr("10–99 files", "10–99 arquivos"),
+                tr("100–999 files", "100–999 arquivos"),
+                tr("1,000–9,999 files", "1.000–9.999 arquivos"),
+                tr("10,000+ files", "10.000+ arquivos"),
+            ],
+            Self::FileType => [
+                tr("Folder", "Pasta"),
+                tr("Media", "Mídia"),
+                tr("Documents", "Documentos"),
+                tr("Archives", "Compactados"),
+                tr("Software and code", "Software e código"),
+                tr("Other type", "Outro tipo"),
+            ],
+            Self::Age => [
+                tr("Date unknown", "Data desconhecida"),
+                tr("Less than 7 days", "Menos de 7 dias"),
+                tr("7–29 days", "7–29 dias"),
+                tr("30–179 days", "30–179 dias"),
+                tr("180–364 days", "180–364 dias"),
+                tr("365 days or older", "Pelo menos 365 dias"),
+            ],
+        })[n]
+    }
+
+    pub fn legend(self, ui: &mut Ui) {
+        ui.label(tr(
+            "Area: allocated bytes. Color: the layer below.",
+            "Área: bytes alocados. Cor: a camada abaixo.",
+        ));
+        let dark = ui.visuals().dark_mode;
+        for (index, rank) in TINT_RANK.iter().copied().enumerate() {
+            ui.horizontal(|ui| {
+                let (sample, _) = ui.allocate_exact_size(vec2(15., 15.), Sense::hover());
+                ui.painter().rect_filled(sample, 2., tint(rank, dark).0);
+                ui.label(self.description(index));
+            });
+        }
+    }
+}
+
 pub enum Action {
     Menu(usize, usize),
     List(usize),
@@ -76,6 +177,9 @@ pub struct Map {
     dragging: bool,
 
     pub open: HashMap<usize, bool>,
+    pub layer: Layer,
+    pub reference: i64,
+    remembered_weights: HashMap<(u64, u64, Box<str>), f64>,
     remembered: HashMap<u64, bool>,
     pub zoom: f32,
     offset: Vec2,
@@ -145,10 +249,35 @@ impl Map {
             }
         }
     }
+    pub fn reconnect_view(&mut self, old: &Map, tree: &Tree, animate: bool) {
+        self.remember(old, tree);
+        self.zoom = old.zoom;
+        self.offset = old.offset;
+        self.origin = old.origin;
+        self.layer = old.layer;
+        if animate {
+            fn branch_id(tree: &Tree, dir: usize) -> u64 {
+                tree.branches
+                    .get(dir)
+                    .and_then(|x| x.parent)
+                    .map_or(0, |(p, slot)| tree.branches[p].nodes[slot].identity)
+            }
+            for (&dir, tiles) in &old.layers {
+                let parent_id = branch_id(tree, dir);
+                for tile in tiles.iter().filter(|tile| tile.slot != usize::MAX) {
+                    self.remembered_weights.insert(
+                        (parent_id, tile.n.identity, tile.n.name.clone()),
+                        tile.weight,
+                    );
+                }
+            }
+        }
+    }
     pub fn snapshot(&mut self, t: &Tree) {
         let mut keep = HashSet::new();
         self.collect(t, ROOT, 0, t.size, &mut keep);
         self.layers.retain(|id, _| keep.contains(id));
+        self.remembered_weights.clear();
     }
     fn collect(&mut self, t: &Tree, d: usize, depth: usize, sum: u64, keep: &mut HashSet<usize>) {
         let Some(branch) = t.branches.get(d) else {
@@ -198,6 +327,9 @@ impl Map {
                 from = to;
             }
         }
+        let parent_id = branch
+            .parent
+            .map_or(0, |(p, slot)| t.branches[p].nodes[slot].identity);
         let mut v = Vec::with_capacity(order.len() + 1);
         let mut left = sum;
         for (slot, n) in order {
@@ -223,7 +355,13 @@ impl Map {
                 v.push(Tile {
                     slot,
                     n: n.clone(),
-                    weight: if first { n.size as f64 } else { 1. },
+                    weight: if first {
+                        self.remembered_weights
+                            .remove(&(parent_id, n.identity, n.name.clone()))
+                            .unwrap_or(n.size as f64)
+                    } else {
+                        1.
+                    },
                     captions: Default::default(),
                     split: Default::default(),
                 });
@@ -259,7 +397,13 @@ impl Map {
         self.hit = None;
         self.hover = None;
         let dt = ui.input(|i| i.stable_dt).clamp(0.001, 0.06);
-        let a = if animate { 1. - (-dt * 18.).exp() } else { 1. };
+        let interrupted =
+            ui.is_enabled() && ui.rect_contains_pointer(r) && ui.input(|i| i.pointer.any_pressed());
+        let a = if animate && !interrupted {
+            1. - (-dt * 18.).exp()
+        } else {
+            1.
+        };
         let freeze =
             loading && ui.input(|i| i.pointer.any_down() && !i.pointer.is_decidedly_dragging());
         self.tick(dt);
@@ -398,6 +542,8 @@ impl Map {
             total: actual,
             alpha: 1.,
             dark: ui.visuals().dark_mode,
+            layer: self.layer,
+            reference: self.reference,
             search,
         };
         scene.paint(ROOT, canvas, 0);
@@ -477,6 +623,8 @@ pub fn tint(files: u64, dark: bool) -> (Color32, Color32) {
 }
 struct Scene<'a> {
     dark: bool,
+    layer: Layer,
+    reference: i64,
     total: u64,
     small: Option<Rect>,
     alpha: f32,
@@ -496,7 +644,12 @@ impl Scene<'_> {
         let sum = v.iter().map(|t| t.weight).sum();
         partition(v, r, sum, self.clip, &mut |t, b| {
             let n = &t.n;
-            let (bg, fg) = tint(n.files, self.dark);
+            let category = self.layer.category(n, self.reference);
+            let (bg, fg) = if t.slot == usize::MAX {
+                tint(0, self.dark)
+            } else {
+                tint(TINT_RANK[category], self.dark)
+            };
             let mut p = self.ui.painter_at(self.clip);
             let mut alpha = self.alpha;
             if let Some(f) = self.folds.get(&d) {
@@ -603,6 +756,13 @@ impl Scene<'_> {
                             line.push_str(&info().count);
                         }
                         ui.label(RichText::new(line).color(colors(self.dark).sub));
+                        if t.slot != usize::MAX {
+                            ui.label(format!(
+                                "{}: {}",
+                                self.layer.label(),
+                                self.layer.description(category)
+                            ));
+                        }
                     });
                 }
             }
