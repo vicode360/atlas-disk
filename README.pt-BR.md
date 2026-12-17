@@ -1,4 +1,4 @@
-# Atlas 0.6.0 para Windows x64
+# Atlas 0.7.0-alpha.2 para Windows x64
 
 [Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
 
@@ -63,6 +63,10 @@ Pressione **Ctrl+K** para buscar na análise aberta. A lista inclui os arquivos 
 Combine termos: `*.mp4 >5GB`, `ext:pdf`, `"notas do projeto"` ou `age:<30d`. O tamanho compara bytes alocados; `GB` é decimal e `GiB`, binário. A idade usa a última modificação e a data de início mostrada na sintaxe da busca. `age:1y` significa pelo menos 365 dias.
 
 Use Ctrl para alternar itens, Shift para selecionar um intervalo, ou setas e Espaço nos resultados. A seleção serve para conferir e copiar caminhos, não para excluir. O total da pasta inclui os descendentes analisados e só conta uma vez a alocação de um arquivo com hard links e identidade conhecida.
+
+## Cache local opcional (prévia)
+
+Abra **Configurações do cache local** para guardar ou apagar uma prévia da última análise concluída. O padrão é desativado. O cache guarda nomes, tamanhos e identificadores da origem em texto simples, numa pasta de configurações verificada em NTFS local fixo. Só um processo do Atlas pode usar o cache por vez. Desativar ou limpar apaga as prévias, inclusive arquivos temporários abandonados. Ao escolher a mesma origem NTFS local fixa, o Atlas pode mostrar a data e o mapa anterior, somente para leitura, enquanto faz uma nova análise. Cache de outra origem ou volume, ou danificado, não é usado. A busca, a inspeção de itens e qualquer exclusão usam somente a análise nova.
 
 ## Validação local da versão 0.3
 
