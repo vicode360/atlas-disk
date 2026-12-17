@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
 };
 use windows::{
@@ -24,7 +24,8 @@ fn allowed(flags: u32) -> bool {
     flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 != 0
 }
 struct Report {
-    locked: Mutex<Option<Pin>>,
+    path: PathBuf,
+    authorized: AtomicBool,
     anchor: Anchor,
     original: File,
     key: Key,
@@ -36,14 +37,17 @@ impl Report {
         if !allowed(flags) {
             return false;
         }
-        let Ok(mut lock) = self.locked.lock() else {
+        // The Shell probes DELETE access before the first callback. Keep a
+        // share-delete handle open and compare it with a fresh, non-following
+        // lookup at the last possible veto. Do not authorize a second request.
+        if path != self.path || self.authorized.swap(true, Ordering::Relaxed) {
+            return false;
+        }
+        let Ok(now) = attributes(path) else {
             return false;
         };
-        let Some(pin) = lock.take() else { return false };
-        // Only one callback can release the rename lock. Recheck both the
-        // object and Shell's requested path at the last veto point.
-        path == pin.path
-            && pin.verify(&self.anchor).is_ok()
+        Key::read(&now).ok() == Some(self.key)
+            && self.anchor.matches(path, &now)
             && self.anchor.matches(path, &self.original)
             && Key::read(&self.original).ok() == Some(self.key)
     }
@@ -213,7 +217,8 @@ pub(super) fn send(pin: Pin, anchor: &Anchor) -> Result<(), String> {
         key: pin.key,
         original,
         anchor: anchor.clone(),
-        locked: Mutex::new(Some(pin)),
+        path: path.clone(),
+        authorized: AtomicBool::new(false),
         denied: AtomicBool::new(false),
         recycled: AtomicBool::new(false),
     });
@@ -239,6 +244,9 @@ pub(super) fn send(pin: Pin, anchor: &Anchor) -> Result<(), String> {
             let guard: IFileOperationProgressSink = RecycleGuard(report.clone()).into();
             let cookie = op.Advise(&guard)?;
             op.DeleteItem(&item, None)?;
+            pin.verify(anchor)
+                .map_err(|_| windows_core::Error::from(E_ABORT))?;
+            drop(pin);
             let res = op.PerformOperations();
             let aborted = op.GetAnyOperationsAborted()?;
             op.Unadvise(cookie)?;
@@ -246,11 +254,23 @@ pub(super) fn send(pin: Pin, anchor: &Anchor) -> Result<(), String> {
             Ok(!aborted.as_bool())
         }
     })();
+    #[cfg(test)]
+    eprintln!(
+        "Shell recycle: authorized={}, vetoed={}, confirmed={}, verified={}",
+        report.authorized.load(Ordering::Relaxed),
+        report.denied.load(Ordering::Relaxed),
+        report.recycled.load(Ordering::Relaxed),
+        report.moved(&path)
+    );
     if report.denied.load(Ordering::Relaxed) {
         return Err(super::recycle_blocked().into());
     }
     let done = result.map_err(|e| e.to_string())?;
-    if done && report.recycled.load(Ordering::Relaxed) && report.moved(&path) {
+    if done
+        && report.authorized.load(Ordering::Relaxed)
+        && report.recycled.load(Ordering::Relaxed)
+        && report.moved(&path)
+    {
         Ok(())
     } else {
         Err(tr("Windows did not confirm the move. Check the item and Recycle Bin capacity.","O Windows não confirmou o envio à Lixeira. Verifique o item e o espaço disponível na Lixeira.").into())
