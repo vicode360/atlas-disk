@@ -1,4 +1,4 @@
-# Atlas 0.5
+# Atlas 0.5.1
 
 A live disk map for Windows x64, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
 
@@ -10,7 +10,13 @@ Open **Atlas.exe** and pick a drive, choose a folder, or drop a folder onto the 
 - Scroll to zoom, drag to pan, and press Esc to fit the map.
 - Hover for file counts and percentages. Open the info panel for scan statistics, the color key and read errors.
 - Ctrl+F filters the current file list. F5 rescans the selected root.
-- Right-click a file or folder to open it in Explorer, copy its path, or remove it. **Move to Recycle Bin** and **Delete permanently** require separate confirmations. The latter cannot be undone. Removing a folder includes all its current contents, even items omitted from the scan.
+- Right-click a file or folder to open it in Explorer, copy its path, or remove it. **Delete permanently** requires explicit confirmation and cannot be undone. A blocked Recycle Bin action never becomes a permanent deletion.
+
+## Removal limits in 0.5.1
+
+- **Recycle Bin is unavailable in Atlas.** Windows Shell cannot keep the confirmed object locked against substitution through its final path-based move. Atlas will not start that operation. To review and recycle an item, use File Explorer directly.
+- Permanent removal requires a completed scan of a fixed, local NTFS volume. Atlas checks the volume GUID and serial, the file identity, type, normalized path and ancestor chain. System paths, reparse points and unverified entries are blocked.
+- Folder removal first checks the scanned subtree, then revalidates each item and removes it by its open handle, not by a second path lookup. A new, missing or unreadable entry stops processing. This is not a transaction: items removed before a failure cannot be restored by Atlas. The map refreshes after success or when you close the error message.
 
 ## Reading the map
 
@@ -24,4 +30,6 @@ Use Rust stable with the Windows x64 MSVC toolchain and Windows SDK.
     cargo test --locked --release --bin Atlas
     cargo clippy --locked --release --all-targets -- -D warnings
 
-The optional Recycle Bin integration test operates on disposable fixtures and can leave test entries in the Windows Recycle Bin. It is skipped by default.
+The ordinary suite uses synthetic fixtures and a simulated commit callback. Run the ignored `disposable_windows_fixture` test only on a disposable NTFS virtual machine. It actually deletes its own test files and folder.
+
+This is a test candidate. Actual permanent-deletion acceptance on a disposable Windows NTFS virtual machine is still pending.
