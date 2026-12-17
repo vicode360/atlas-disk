@@ -25,7 +25,7 @@ pub fn reference_time() -> i64 {
     EPOCH.saturating_add(i64::try_from(elapsed.as_nanos() / 100).unwrap_or(i64::MAX))
 }
 
-fn reference_label(value: i64) -> String {
+pub(crate) fn reference_label(value: i64) -> String {
     // Civil date conversion for the UTC reference shown in the query UI.
     let seconds = (value - EPOCH).div_euclid(SECOND);
     let z = seconds.div_euclid(86400) + 719468;

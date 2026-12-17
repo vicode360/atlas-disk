@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod cache;
 mod file_ui;
 mod lang;
 mod map;
@@ -46,6 +47,8 @@ struct Job {
     stats: Arc<Stats>,
     data: Arc<Shared>,
     worker: Option<mpsc::Receiver<f64>>,
+    cached: Option<mpsc::Receiver<Option<cache::Preview>>>,
+    preview: Option<cache::Preview>,
     start: Instant,
     reference: i64,
     last: Instant,
@@ -66,7 +69,7 @@ impl Drop for Job {
     }
 }
 impl Job {
-    fn begin(drive: Drive, previous: Option<identity::Anchor>) -> Self {
+    fn begin(drive: Drive, previous: Option<identity::Anchor>, cache: cache::Cache) -> Self {
         let stats = Arc::new(Stats::default());
         let data = Arc::new(Shared::default());
         let (tx, rx) = mpsc::channel();
@@ -74,6 +77,17 @@ impl Job {
         let s = stats.clone();
         let tree = data.clone();
         let path = drive.path.clone();
+        let ticket = cache.ticket();
+        let cached = ticket.map(|ticket| {
+            let (publish, result) = mpsc::channel();
+            let cache = cache.clone();
+            let path = path.clone();
+            let previous = previous.clone();
+            std::thread::spawn(move || {
+                let _ = publish.send(cache.load(ticket, &path, previous.as_ref()));
+            });
+            result
+        });
         std::thread::spawn(move || {
             let threads = std::thread::available_parallelism()
                 .map_or(6, usize::from)
@@ -88,12 +102,21 @@ impl Job {
                 scan(&path, &s, threads, &tree);
             }
             let _ = tx.send(start.elapsed().as_secs_f64());
+            if let Some(ticket) =
+                ticket.filter(|_| s.errors.load(Relaxed) == 0 && !s.cancel.load(Relaxed))
+            {
+                if let Ok(complete) = tree.read() {
+                    let _ = cache.save(ticket, &complete, || s.cancel.load(Relaxed));
+                }
+            }
         });
         Self {
             drive,
             stats,
             data,
             worker: Some(rx),
+            cached,
+            preview: None,
             start,
             reference: search::reference_time(),
             last: start - Duration::from_secs(1),
@@ -284,12 +307,33 @@ impl Job {
             self.bytes = t.size;
             self.dirs = t.dirs;
             if self.dirs > 0 {
+                self.preview = None;
+                self.cached = None;
                 self.map.snapshot(&t);
             }
             self.last = Instant::now();
         }
     }
     fn update(&mut self, ctx: &Context) {
+        if self.stats.cancel.load(Relaxed) {
+            self.preview = None;
+            self.cached = None;
+        }
+        if let Some(rx) = &self.cached {
+            match rx.try_recv() {
+                Ok(Some(mut preview))
+                    if self.dirs == 0
+                        && self.worker.is_some()
+                        && !self.stats.cancel.load(Relaxed) =>
+                {
+                    preview.map.relabel();
+                    self.preview = Some(preview);
+                    self.cached = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                _ => self.cached = None,
+            }
+        }
         if let Some(rx) = &self.worker {
             // Keep the clicked target still between mouse down and mouse up.
             if self.bytes > 0
@@ -301,11 +345,15 @@ impl Job {
             match rx.try_recv() {
                 Ok(t) => {
                     self.worker = None;
+                    self.preview = None;
+                    self.cached = None;
                     self.elapsed = t;
                     self.sync();
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.worker = None;
+                    self.preview = None;
+                    self.cached = None;
                     self.failed = true;
                     self.sync();
                 }
@@ -537,6 +585,9 @@ struct Atlas {
     drives: Vec<Drive>,
     list: Option<Listing>,
     search: search::Search,
+    cache: cache::Cache,
+    cache_panel: bool,
+    cache_message: Option<&'static str>,
     action: Option<ItemDialog>,
     notice: Option<(&'static str, Instant)>,
     motion: bool,
@@ -555,6 +606,9 @@ impl Atlas {
             drives: drives(),
             list: None,
             search: search::Search::default(),
+            cache: cache::Cache::new(),
+            cache_panel: false,
+            cache_message: None,
             action: None,
             notice: None,
             motion,
@@ -586,7 +640,7 @@ impl Atlas {
         } else {
             d
         };
-        let mut next = Job::begin(drive, previous);
+        let mut next = Job::begin(drive, previous, self.cache.clone());
         if let Some(prev) = &self.job {
             if prev.drive.path == next.drive.path {
                 if let Ok(tree) = prev.data.read() {
@@ -643,12 +697,30 @@ impl Atlas {
             self.drives = drives();
             if let Some(job) = self.job.as_mut() {
                 job.map.relabel();
+                if let Some(preview) = &mut job.preview {
+                    preview.map.relabel();
+                }
                 if let Some(d) = self.drives.iter().find(|d| d.path == job.drive.path) {
                     job.drive.title.clone_from(&d.title);
                 }
             }
             self.notice = None;
             ctx.request_repaint();
+        }
+        if self.action.is_none()
+            && tool(
+                ui,
+                rect(
+                    right - if self.picking { 119. } else { 255. },
+                    top,
+                    36.,
+                    36.,
+                ),
+                "drive",
+                tr("Local cache settings", "Configurações do cache local"),
+            )
+        {
+            self.cache_panel = !self.cache_panel;
         }
         let mut select = false;
 
@@ -710,7 +782,7 @@ impl Atlas {
             .layout_no_wrap(name.to_owned(), text, c.ink)
             .size()
             .x
-            .min(w - 578.);
+            .min(w - 618.);
         let title = rect(128., 8., width + 1., 36.);
         fit(&p, title, name, 15., true, c.ink, false);
         let sz = label(
@@ -788,16 +860,46 @@ impl Atlas {
         let r = rect(8., 55., w - 16., h - 91.);
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
-            j.map.draw(
-                ui,
-                r,
-                j.bytes,
-                active,
-                self.motion,
-                self.search.open.then_some(&self.search),
-            );
+            if let Some(preview) = &mut j.preview {
+                ui.disable();
+                preview.map.draw(ui, r, preview.bytes, false, false, None);
+            } else {
+                j.map.draw(
+                    ui,
+                    r,
+                    j.bytes,
+                    active,
+                    self.motion,
+                    self.search.open.then_some(&self.search),
+                );
+            }
         });
         border(&p, r, 0, c.line);
+        if let Some(preview) = &j.preview {
+            let banner = rect(
+                r.left() + 9.,
+                r.top() + 9.,
+                (r.width() - 18.).min(485.),
+                32.,
+            );
+            p.rect_filled(banner, 5., c.panel);
+            fit(
+                &p,
+                banner.shrink2(vec2(9., 0.)),
+                &format!(
+                    "{} · {}",
+                    tr(
+                        "Read-only cached map; refreshing",
+                        "Mapa do cache, só leitura; atualizando"
+                    ),
+                    search::reference_label(preview.saved)
+                ),
+                13.,
+                true,
+                c.ink,
+                false,
+            );
+        }
         let y = h - 18.;
         let used = j.drive.used;
         let state = if j.failed {
@@ -1012,6 +1114,33 @@ impl Atlas {
             }
         }
     }
+    fn cache_controls(&mut self, ctx: &Context) {
+        if !self.cache_panel {
+            return;
+        }
+        Window::new(tr("Local scan cache", "Cache local da análise"))
+            .id(Id::new("atlas_cache_controls"))
+            .open(&mut self.cache_panel)
+            .default_width(340.)
+            .show(ctx, |ui| {
+                let mut enabled = self.cache.ticket().is_some();
+                if ui.checkbox(&mut enabled, tr("Keep a local preview of the most recent scan", "Guardar uma prévia local da última análise")).changed() {
+                    self.cache_message = if self.cache.set_enabled(enabled).is_ok() {
+                        Some(tr("Changes apply to the next scan.", "A mudança vale na próxima análise."))
+                    } else { Some(tr("Could not save the preference.", "Não foi possível salvar a preferência.")) };
+                    if !enabled { if let Some(j) = &mut self.job { j.preview = None; j.cached = None; } }
+                }
+                ui.label(tr("Off by default. Stores names and sizes on this PC only. A cached preview is read-only and is used only for its original NTFS location.",
+                    "Desativado por padrão. Guarda nomes e tamanhos só neste PC. A prévia é apenas para leitura, e só na origem NTFS original."));
+                if ui.button(tr("Clear cached scan", "Apagar análise do cache")).clicked() {
+                    self.cache_message = Some(if self.cache.clear().is_ok() {
+                        tr("Cache cleared.", "Cache apagado.")
+                    } else { tr("Could not clear the cache.", "Não foi possível apagar o cache.") });
+                    if let Some(j) = &mut self.job { j.preview = None; j.cached = None; }
+                }
+                if let Some(msg) = self.cache_message { ui.label(msg); }
+            });
+    }
     fn render(&mut self, ctx: &Context) {
         let c = colors(ctx.style().visuals.dark_mode);
         let mut start = None;
@@ -1104,6 +1233,9 @@ impl Atlas {
                 Next::Close | Next::Keep => {}
             }
         }
+        if self.action.is_none() {
+            self.cache_controls(ctx);
+        }
         if let Some((msg, when)) = self.notice {
             file_ui::notice(ctx, msg, when);
         }
@@ -1191,6 +1323,8 @@ mod tests {
             stats: Arc::default(),
             data: Arc::new(Shared::new(t)),
             worker: Some(rx),
+            cached: None,
+            preview: None,
             start: Instant::now(),
             reference: search::reference_time(),
             last: Instant::now(),

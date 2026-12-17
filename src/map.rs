@@ -281,7 +281,7 @@ impl Map {
             ui.ctx().request_repaint();
         }
         self.zoom = self.zoom.max(1.);
-        let hovered = ui.rect_contains_pointer(r);
+        let hovered = ui.is_enabled() && ui.rect_contains_pointer(r);
         let mut pulling = false;
         if hovered && search.is_none() {
             let (scroll, pointer, drag) = ui.input(|i| {

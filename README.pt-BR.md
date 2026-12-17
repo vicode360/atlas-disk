@@ -64,6 +64,10 @@ Combine termos: `*.mp4 >5GB`, `ext:pdf`, `"notas do projeto"` ou `age:<30d`. O t
 
 Use Ctrl para alternar itens, Shift para selecionar um intervalo, ou setas e Espaço nos resultados. A seleção serve para conferir e copiar caminhos, não para excluir. O total da pasta inclui os descendentes analisados e só conta uma vez a alocação de um arquivo com hard links e identidade conhecida.
 
+## Cache local opcional (prévia)
+
+Abra **Configurações do cache local** para guardar ou apagar uma prévia da última análise concluída. O padrão é desativado. Ao escolher a mesma origem NTFS local fixa, o Atlas pode mostrar a data e o mapa anterior, somente para leitura, enquanto faz uma nova análise. Cache de outra origem ou volume, ou danificado, não é usado. A busca, a inspeção de itens e qualquer exclusão usam somente a análise nova.
+
 ## Validação local da versão 0.3
 
 Comparação da versão 0.2 com a 0.3 em release, com aquecimento separado e ordem alternada no mesmo PC. Os resultados variam com o disco, a carga e o cache do Windows.

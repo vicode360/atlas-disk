@@ -154,6 +154,21 @@ impl Anchor {
         Some(anchor)
     }
 
+    pub(crate) fn cache_binding(&self) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        for path in [&self.base, &self.guid_root] {
+            let raw = path.to_str()?.as_bytes();
+            bytes.extend_from_slice(&u32::try_from(raw.len()).ok()?.to_le_bytes());
+            bytes.extend_from_slice(raw);
+        }
+        for key in &self.chain {
+            bytes.extend_from_slice(&key.volume.to_le_bytes());
+            bytes.extend_from_slice(&key.id.to_le_bytes());
+            bytes.push(u8::from(key.directory));
+        }
+        Some(bytes)
+    }
+
     pub fn matches(&self, path: &Path, file: &File) -> bool {
         let Some(root) = self.base.ancestors().last() else {
             return false;

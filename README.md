@@ -20,6 +20,10 @@ Combine terms: `*.mp4 >5GB`, `ext:pdf`, `"project notes"` or `age:<30d`. Sizes c
 
 Use Ctrl to toggle results, Shift to select a range, or the arrow keys and Space in the results. Inspect and copy paths without removing files. Folder totals include scanned descendants; each hard-linked file with a known identity contributes its allocation only once.
 
+## Optional local cache (preview)
+
+Open **Local cache settings** to keep one preview of the latest completed scan, or clear it. The default is off. Selecting the same fixed local NTFS source can display a read-only map with its save time while Atlas starts a fresh scan. A different volume/root or a damaged cache is ignored. The preview is never used for search, inspection of a live item, or removal; those features use the fresh scan only.
+
 ## Removal limits
 
 - **Recycle Bin is unavailable in Atlas.** Windows Shell cannot keep the confirmed object locked against substitution through its final path-based move. Atlas will not start that operation. To review and recycle an item, use File Explorer directly.
