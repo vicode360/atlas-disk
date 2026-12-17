@@ -1,3 +1,4 @@
+use crate::lang::tr;
 use crate::scan::Node;
 use std::{
     fs::{self, OpenOptions},
@@ -48,12 +49,20 @@ impl Target {
             || path.file_name().is_none()
             || path.parent().is_none()
         {
-            return Err("Selecione um arquivo ou uma pasta dentro do mapa.".into());
+            return Err(tr(
+                "Select a file or folder on the map.",
+                "Selecione um arquivo ou uma pasta dentro do mapa.",
+            )
+            .into());
         }
         let comps: Vec<_> = path.components().collect();
         if !matches!(comps.first(),Some(Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
         {
-            return Err("A exclusão pelo Atlas está disponível em unidades locais.".into());
+            return Err(tr(
+                "Deletion is available on local drives only.",
+                "A exclusão pelo Atlas está disponível em unidades locais.",
+            )
+            .into());
         }
         if comps.iter().skip(2).any(|part| match part {
             Component::Normal(s) => {
@@ -62,7 +71,7 @@ impl Target {
             }
             _ => true,
         }) {
-            return Err("Caminho inválido para a operação.".into());
+            return Err(tr("Invalid path.", "Caminho inválido para a operação.").into());
         }
         if comps.len() <= 3
             && [
@@ -77,22 +86,28 @@ impl Target {
             .iter()
             .any(|s| path.file_name().unwrap().eq_ignore_ascii_case(s))
         {
-            return Err("Pasta do sistema protegida.".into());
+            return Err(tr("Protected system folder.", "Pasta do sistema protegida.").into());
         }
         if std::env::current_exe().is_ok_and(|exe| exe.starts_with(path)) {
-            return Err("O Atlas está sendo executado neste local.".into());
+            return Err(tr(
+                "Atlas is running from this location.",
+                "O Atlas está sendo executado neste local.",
+            )
+            .into());
         }
         for dir in path.ancestors().skip(1) {
             let m = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
             if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                return Err("Um dos diretórios do caminho é um link ou ponto de reanálise. Atualize o mapa.".into());
+                return Err(tr("The path contains a link or reparse point. Rescan the drive.","Um dos diretórios do caminho é um link ou ponto de reanálise. Atualize o mapa.").into());
             }
         }
         let (id, folder) = identity(path).map_err(|e| e.to_string())?;
         if id != self.id || folder != self.is_dir {
-            return Err(
-                "O item mudou desde a leitura. Atualize o mapa antes de tentar novamente.".into(),
-            );
+            return Err(tr(
+                "The item changed since the last scan. Rescan and try again.",
+                "O item mudou desde a leitura. Atualize o mapa antes de tentar novamente.",
+            )
+            .into());
         }
         Ok(())
     }
@@ -119,9 +134,10 @@ fn identity(path: &Path) -> std::io::Result<(u64, bool)> {
         return Err(std::io::Error::last_os_error());
     }
     if i.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(std::io::Error::other(
+        return Err(std::io::Error::other(tr(
+            "The item is now a link or reparse point.",
             "O item agora é um link ou ponto de reanálise.",
-        ));
+        )));
     }
     Ok((
         ((i.nFileIndexHigh as u64) << 32) | i.nFileIndexLow as u64,
@@ -283,16 +299,17 @@ fn recycle(path: &Path) -> Result<(), String> {
         }
     })();
     if report.denied.load(Ordering::Relaxed) {
-        return Err(
-            "O Windows não ofereceu a Lixeira para este item. A exclusão direta foi bloqueada."
-                .into(),
-        );
+        return Err(tr(
+            "Windows could not recycle this item. Permanent deletion was blocked.",
+            "O Windows não ofereceu a Lixeira para este item. A exclusão direta foi bloqueada.",
+        )
+        .into());
     }
     let done = result.map_err(|e| e.to_string())?;
     if done && report.recycled.load(Ordering::Relaxed) && matches!(path.try_exists(), Ok(false)) {
         Ok(())
     } else {
-        Err("O Windows não confirmou o envio à Lixeira. Verifique o item e o espaço disponível na Lixeira.".into())
+        Err(tr("Windows did not confirm the move. Check the item and Recycle Bin capacity.","O Windows não confirmou o envio à Lixeira. Verifique o item e o espaço disponível na Lixeira.").into())
     }
 }
 

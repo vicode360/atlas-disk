@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod file_ui;
+mod lang;
 mod map;
 mod removal;
 use file_ui::{FileDialog as ItemDialog, Next};
@@ -97,7 +98,7 @@ impl Job {
     }
     fn details_window(&mut self, ctx: &Context) {
         let mut open = self.details;
-        Window::new("Detalhes da análise")
+        Window::new(tr("Scan details", "Detalhes da análise"))
             .open(&mut open)
             .collapsible(false)
             .default_pos(pos2((ctx.screen_rect().width() - 570.).max(10.) / 2., 42.))
@@ -116,24 +117,68 @@ impl Job {
             Label::new(RichText::new(self.drive.title.clone()).font(font(16., true))).truncate(),
         )
         .on_hover_text(self.drive.path.display().to_string());
-        ui.add_space(3.);
+        ui.add_space(5.);
         ui.label(
-            RichText::new(format!("{} mapeados", size(self.bytes)))
+            RichText::new(format!("{} {}", size(self.bytes), tr("mapped", "mapeados")))
                 .font(font(21., true))
                 .color(c.blue),
         );
         if used > 0 {
             ui.label(format!(
-                "{} de {} usados   ·   {} sem atribuição",
+                "{} {} {}   ·   {} {}",
                 percent(self.bytes, used),
+                tr("of", "de"),
                 size(used),
-                size(used.saturating_sub(self.bytes))
+                size(used.saturating_sub(self.bytes)),
+                tr("unmapped", "sem atribuição")
+            ));
+            ui.label(format!(
+                "{} {} {}   ·   {}",
+                size(self.drive.capacity.saturating_sub(used)),
+                tr("free of", "livres de"),
+                size(self.drive.capacity),
+                self.drive.fs
             ));
         }
         ui.add_space(7.);
-        ui.label("Os blocos dividem todo o mapa entre os itens encontrados. A porcentagem em cada bloco indica sua parcela desse total.");
-        ui.add_space(5.);
-        ui.label(RichText::new(format!("{} pontos de reanálise ignorados. Permissões e metadados também podem afetar a contagem.",group(skipped as u64))).color(c.sub));
+        ui.label(format!(
+            "{}    ·    {} {}    ·    {} s",
+            files(self.files),
+            group(self.dirs as u64),
+            tr("folders", "pastas"),
+            decimal(&format!("{:.2}", self.elapsed))
+        ));
+        if skipped > 0 {
+            ui.label(
+                RichText::new(format!(
+                    "{} {}",
+                    group(skipped as u64),
+                    tr("reparse points skipped", "pontos de reanálise ignorados")
+                ))
+                .color(c.sub),
+            );
+        }
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            for n in [1, 2, 10, 100, 1000, 10000, 100000, 1000000] {
+                let (r, _) = ui.allocate_exact_size(vec2(12., 12.), Sense::hover());
+                ui.painter().rect_filled(r, 1., tint(n, c.dark).0);
+            }
+            ui.label(
+                RichText::new(tr(
+                    "Darker blue = more files",
+                    "Azul mais escuro = mais arquivos",
+                ))
+                .color(c.sub),
+            );
+        });
+        ui.label(
+            RichText::new(tr(
+                "Click to expand or collapse. Scroll to zoom. Right-click for options.",
+                "Clique para expandir ou recolher. Role para ampliar. Botão direito para opções.",
+            ))
+            .color(c.sub),
+        );
         if errors == 0 {
             return;
         }
@@ -143,11 +188,15 @@ impl Job {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(if errors > ISSUE_LIMIT {
-                    format!("Primeiras {ISSUE_LIMIT} de {errors} falhas")
+                    format!(
+                        "{} {ISSUE_LIMIT} {} {errors}",
+                        tr("First", "Primeiras"),
+                        tr("of", "de")
+                    )
                 } else if errors == 1 {
-                    "1 falha de leitura".into()
+                    tr("1 read error", "1 falha de leitura").into()
                 } else {
-                    format!("{errors} falhas de leitura")
+                    format!("{errors} {}", tr("read errors", "falhas de leitura"))
                 })
                 .font(font(15., true)),
             );
@@ -159,16 +208,16 @@ impl Job {
                     .is_some_and(|v| now - v < 1.4);
                 if ui
                     .button(if copied {
-                        "Lista copiada"
+                        tr("Copied", "Lista copiada")
                     } else {
-                        "Copiar lista"
+                        tr("Copy list", "Copiar lista")
                     })
                     .clicked()
                 {
                     ui.ctx().copy_text(
                         items
                             .iter()
-                            .map(|(p, e)| format!("{} — {e}", p.display()))
+                            .map(|(p, e)| format!("{} — {}", p.display(), lang::reason(e)))
                             .collect::<Vec<_>>()
                             .join("\n"),
                     );
@@ -183,6 +232,7 @@ impl Job {
                 for i in range {
                     let (path, reason) = &items[i];
                     let name = path.display().to_string();
+                    let reason = lang::reason(reason);
                     let (r, resp) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::click());
                     if resp.hovered() || resp.has_focus() {
@@ -210,7 +260,10 @@ impl Job {
                         false,
                     );
                     resp.on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(format!("{name}\n{reason}\nClique para copiar o caminho"));
+                        .on_hover_text(format!(
+                            "{name}\n{reason}\n{}",
+                            tr("Click to copy path", "Clique para copiar o caminho")
+                        ));
                 }
             });
     }
@@ -303,7 +356,7 @@ impl Listing {
         }
         let path = &self.path;
         let list = &self.entries;
-        Window::new("Conteúdo")
+        Window::new(tr("Files", "Conteúdo"))
             .id(Id::new("items"))
             .open(&mut showing)
             .collapsible(false)
@@ -314,7 +367,7 @@ impl Listing {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(up) = self.parent {
-                        if ui.button("Pasta acima").clicked() {
+                        if ui.button(tr("Up", "Pasta acima")).clicked() {
                             dest = Some(up);
                         }
                     }
@@ -326,10 +379,10 @@ impl Listing {
                 });
                 ui.add_space(8.);
                 ui.horizontal(|ui| {
-                    if ui.button("Explorador").clicked() {
+                    if ui.button(tr("Open in Explorer", "Explorador")).clicked() {
                         reveal(path, false);
                     }
-                    if ui.button("Copiar caminho").clicked() {
+                    if ui.button(tr("Copy path", "Copiar caminho")).clicked() {
                         ctx.copy_text(path.display().to_string());
                     }
                 });
@@ -339,7 +392,10 @@ impl Listing {
                         .margin(Margin::symmetric(10, 7))
                         .background_color(c.paper)
                         .desired_width(f32::INFINITY)
-                        .hint_text("Filtrar nesta pasta   ·   Ctrl+F"),
+                        .hint_text(tr(
+                            "Filter by name   ·   Ctrl+F",
+                            "Filtrar nesta pasta   ·   Ctrl+F",
+                        )),
                 );
                 border(
                     ui.painter(),
@@ -367,15 +423,24 @@ impl Listing {
                         .sort_unstable_by_key(|&i| std::cmp::Reverse(list[i].size));
                 }
                 ui.label(
-                    RichText::new(format!("{} itens", group(self.order.len() as u64))).color(c.sub),
+                    RichText::new(format!(
+                        "{} {}",
+                        group(self.order.len() as u64),
+                        if self.order.len() == 1 {
+                            tr("item", "item")
+                        } else {
+                            tr("items", "itens")
+                        }
+                    ))
+                    .color(c.sub),
                 );
                 if self.order.is_empty() {
                     if self.query.is_empty() {
-                        ui.label("Nenhum item disponível.");
+                        ui.label(tr("No items.", "Nenhum item disponível."));
                     } else {
                         ui.horizontal(|ui| {
-                            ui.label("Nenhum nome corresponde ao filtro.");
-                            if ui.link("Limpar filtro").clicked() {
+                            ui.label(tr("No matches.", "Nenhum nome corresponde ao filtro."));
+                            if ui.link(tr("Clear filter", "Limpar filtro")).clicked() {
                                 self.query.clear();
                             }
                         });
@@ -463,6 +528,7 @@ struct Atlas {
 }
 impl Atlas {
     fn new(ctx: &Context) -> Self {
+        lang::load();
         fonts(ctx);
         let motion = animations();
         if !motion {
@@ -541,18 +607,31 @@ impl Atlas {
     fn workspace(&mut self, ui: &mut Ui, ctx: &Context, start: &mut Option<Drive>) {
         let c = colors(ui.visuals().dark_mode);
         let w = ui.max_rect().width();
-        let tr = if self.picking {
-            rect(w - 55., 14., 36., 36.)
-        } else {
-            rect(w - 430., 14., 36., 34.)
-        };
-        let change = if self.picking {
-            switch_theme(ui, tr, c.dark)
-        } else {
-            false
-        };
-        if change {
+        let p = ui.painter().clone();
+        if !self.picking {
+            p.rect_filled(rect(0., 0., w, 54.), 0, c.panel);
+        }
+        let right = if self.picking { w - 16. } else { w - 146. };
+        let top = if self.picking { 12. } else { 9. };
+        if switch_theme(ui, rect(right - 36., top, 36., 36.), c.dark) {
             Self::change_theme(ctx, !c.dark);
+        }
+        if tool(
+            ui,
+            rect(right - 77., top, 38., 36.),
+            "language",
+            tr("Switch to Portuguese", "Mudar para inglês"),
+        ) {
+            lang::toggle();
+            self.drives = drives();
+            if let Some(job) = self.job.as_mut() {
+                job.map.relabel();
+                if let Some(d) = self.drives.iter().find(|d| d.path == job.drive.path) {
+                    job.drive.title.clone_from(&d.title);
+                }
+            }
+            self.notice = None;
+            ctx.request_repaint();
         }
         let mut select = false;
 
@@ -583,67 +662,23 @@ impl Atlas {
         }
         let active = j.worker.is_some();
         let stopped = j.stats.cancel.load(Relaxed);
-        let screen = ui.max_rect();
-        let w = screen.width();
-        let h = screen.height();
-        let p = ui.painter().clone();
-        let compact = w < 940.;
-        p.rect_filled(rect(0., 0., w, 62.), 0, c.panel);
-        if switch_theme(ui, tr, c.dark) {
-            Self::change_theme(ctx, !c.dark);
-        }
-        icon(&p, rect(18., 19., 24., 24.), "brand", c.blue);
+        let h = ui.max_rect().height();
+        let x = w - 14.;
+        icon(&p, rect(16., 16., 22., 22.), "brand", c.blue);
         label(
             &p,
-            pos2(51., 29.),
+            pos2(47., 25.5),
             Align2::LEFT_CENTER,
             "Atlas",
-            20.,
+            19.,
             true,
             c.ink,
         );
         p.line_segment(
-            [pos2(116., 17.), pos2(116., 45.)],
+            [pos2(111., 16.), pos2(111., 38.)],
             Stroke::new(1.0_f32, c.line),
         );
-        let x = w - 16.;
-        if button(
-            ui,
-            rect(x - 134., 14., 134., 34.),
-            "drive",
-            "Nova análise",
-            true,
-        ) {
-            j.details = false;
-            self.picking = true;
-            self.drives = drives();
-            self.list = None;
-        }
-        if button(
-            ui,
-            rect(x - 247., 14., 105., 34.),
-            if active { "stop" } else { "refresh" },
-            if active { "Parar" } else { "Atualizar" },
-            false,
-        ) || (ctx.input(|i| i.key_pressed(Key::F5)) && !active)
-        {
-            if active {
-                j.stats.cancel.store(true, Relaxed);
-            } else {
-                *start = Some(j.drive.clone());
-            }
-        }
-        if button(
-            ui,
-            rect(x - 369., 14., 114., 34.),
-            "list",
-            "Conteúdo",
-            false,
-        ) {
-            select = true;
-        }
-        let title = rect(134., 6., x - 415. - 147., 25.);
-        let folder_name = if j.drive.capacity == 0 {
+        let name = if j.drive.capacity == 0 {
             j.drive
                 .path
                 .file_name()
@@ -652,315 +687,238 @@ impl Atlas {
         } else {
             &j.drive.title
         };
-        fit(&p, title, folder_name, 17., true, c.ink, false);
-        let summary = if j.drive.capacity > 0 && w < 765. {
-            format!("{} livres", size(j.drive.capacity - j.drive.used))
-        } else if j.drive.capacity > 0 && compact {
-            format!(
-                "{} livres de {}",
-                size(j.drive.capacity - j.drive.used),
-                size(j.drive.capacity)
-            )
-        } else if j.drive.capacity > 0 {
-            format!(
-                "{} livres de {}  ·  {}",
-                size(j.drive.capacity - j.drive.used),
-                size(j.drive.capacity),
-                j.drive.fs
-            )
-        } else {
-            j.drive.path.display().to_string()
-        };
-        fit(
+        let text = font(15., true);
+        let width = p
+            .layout_no_wrap(name.to_owned(), text, c.ink)
+            .size()
+            .x
+            .min(w - 535.);
+        let title = rect(128., 8., width + 1., 36.);
+        fit(&p, title, name, 15., true, c.ink, false);
+        let sz = label(
             &p,
-            rect(134., 31., title.width(), 22.),
-            &summary,
-            13.,
+            pos2(title.right() + 12., 26.),
+            Align2::LEFT_CENTER,
+            size(j.bytes),
+            14.,
             false,
             c.sub,
-            false,
         );
-        ui.interact(title, Id::new("root_info"), Sense::hover())
-            .on_hover_text(j.drive.path.display().to_string());
-        let y = 85.;
-        let status = if j.failed {
-            "Erro"
-        } else if stopped {
-            "Interrompida"
-        } else if active {
-            "Analisando"
+        let title_hit = ui
+            .interact(title.union(sz), Id::new("root_info"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if title_hit.clicked() {
+            j.details = true;
+            self.list = None;
+        }
+        title_hit.on_hover_text(format!(
+            "{}\n{}",
+            j.drive.path.display(),
+            tr("Scan details", "Detalhes da análise")
+        ));
+        if button(
+            ui,
+            rect(x - 122., 10., 122., 34.),
+            "drive",
+            tr("New scan", "Nova análise"),
+            true,
+        ) {
+            self.picking = true;
+            j.details = false;
+            self.list = None;
+            self.drives = drives();
+        }
+        let glyph = if active { "stop" } else { "refresh" };
+        let tip = if active {
+            tr("Stop scan", "Parar análise")
         } else {
-            "Concluída"
+            tr("Rescan   ·   F5", "Atualizar   ·   F5")
         };
-        let status_color = if j.failed || stopped {
-            if c.dark {
-                rgb(255, 191, 124)
+        if tool(ui, rect(right - 128., 9., 36., 36.), glyph, tip)
+            || (!active && self.action.is_none() && ctx.input(|i| i.key_pressed(Key::F5)))
+        {
+            if active {
+                j.stats.cancel.store(true, Relaxed);
             } else {
-                rgb(157, 70, 20)
+                *start = Some(j.drive.clone());
             }
+        }
+        if tool(
+            ui,
+            rect(right - 169., 9., 36., 36.),
+            "list",
+            tr("Files   ·   Ctrl+F", "Conteúdo   ·   Ctrl+F"),
+        ) {
+            select = true;
+        }
+        p.line_segment(
+            [pos2(right - 85., 17.), pos2(right - 85., 37.)],
+            Stroke::new(1.0_f32, c.line),
+        );
+        let r = rect(8., 55., w - 16., h - 91.);
+        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
+            ui.set_clip_rect(r);
+            j.map.draw(ui, r, j.bytes, active, self.motion);
+        });
+        border(&p, r, 0, c.line);
+        let y = h - 18.;
+        let used = j.drive.used;
+        let state = if j.failed {
+            tr("Error", "Erro")
+        } else if stopped {
+            tr("Stopped", "Interrompida")
+        } else if active {
+            tr("Scanning", "Analisando")
+        } else {
+            tr("Done", "Concluída")
+        };
+        let state_color = if stopped || j.failed {
+            c.danger
         } else if active {
             c.blue
+        } else if c.dark {
+            rgb(88, 214, 169)
         } else {
-            if c.dark {
-                rgb(119, 237, 197)
-            } else {
-                rgb(9, 110, 82)
-            }
+            rgb(16, 141, 101)
         };
-        let pill = rect(14., y - 13., if stopped { 122. } else { 108. }, 26.);
-        p.rect_filled(
-            pill,
-            13.,
-            if !active && !stopped && !j.failed {
-                if c.dark {
-                    rgb(21, 58, 51)
-                } else {
-                    rgb(215, 244, 233)
-                }
-            } else if j.failed || stopped {
-                if c.dark {
-                    rgb(65, 44, 30)
-                } else {
-                    rgb(255, 233, 208)
-                }
-            } else {
-                if c.dark {
-                    rgb(29, 54, 92)
-                } else {
-                    rgb(220, 234, 255)
-                }
-            },
-        );
-        if active {
-            let a = if self.motion {
-                (ctx.input(|i| i.time as f32) * 5.).sin() * 0.85
-            } else {
-                0.
-            };
-            p.circle_filled(pill.left_center() + vec2(15., 0.), 4. + a, status_color);
-        } else if !stopped && !j.failed {
-            icon(&p, rect(23., y - 7., 14., 14.), "check", status_color);
-        }
-        label(
+        p.circle_filled(pos2(19., y), 3.6, state_color);
+        let mut end = label(
             &p,
-            pill.left_center() + vec2(27., -1.),
+            pos2(31., y - 1.),
             Align2::LEFT_CENTER,
-            status,
+            state,
             13.,
             true,
-            status_color,
-        );
-        let start_x = pill.right() + 12.;
-        let used = j.drive.used;
-        let mapped = label(
-            &p,
-            pos2(start_x, y - 1.),
-            Align2::LEFT_CENTER,
-            format!("{} mapeados", size(j.bytes)),
-            14.,
-            true,
-            c.ink,
-        );
-        let mut end_x = mapped.right();
+            c.sub,
+        )
+        .right();
         if used > 0 {
             let target = (j.bytes as f64 / used as f64).min(1.) as f32;
-            let rail_w = if compact {
-                68.
-            } else {
-                (w * 0.125).clamp(105., 208.)
-            };
-            let rail = rect(mapped.right() + 13., y - 3., rail_w, 6.);
-            let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.06);
-            if self.motion && (target - j.coverage).abs() * rail_w > 0.3 {
+            if self.motion && (target - j.coverage).abs() > 0.003 {
+                let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.06);
                 j.coverage += (target - j.coverage) * (1. - (-dt * 22.).exp());
                 ctx.request_repaint();
             } else {
                 j.coverage = target;
             }
-            p.rect_filled(rail, 3., c.line);
-            if j.coverage > 0. {
-                p.rect_filled(
-                    Rect::from_min_size(rail.min, vec2(j.coverage * rail_w, 6.)),
-                    3.,
-                    c.blue,
-                );
+            if active {
+                let rail = rect(end + 12., y - 2., 96., 4.);
+                p.rect_filled(rail, 2., c.line);
+                if j.coverage > 0. {
+                    p.rect_filled(
+                        Rect::from_min_size(rail.min, vec2(rail.width() * j.coverage, 4.)),
+                        2.,
+                        c.blue,
+                    );
+                }
+                end = rail.right();
             }
-            let ratio = percent(j.bytes, used);
-            end_x = label(
+            end = label(
                 &p,
-                pos2(rail.right() + 11., y - 1.),
+                pos2(end + 12., y - 1.),
                 Align2::LEFT_CENTER,
-                format!("{ratio} do espaço usado"),
-                14.,
+                format!("{} {}", percent(j.bytes, used), tr("mapped", "mapeados")),
+                13.,
                 false,
                 c.sub,
             )
             .right();
         }
-        let summary = rect(12., y - 18., end_x + 22., 36.);
-        let link = ui
-            .interact(summary, Id::new("details"), Sense::click())
+        let summary = ui
+            .interact(
+                rect(9., h - 33., end, 30.),
+                Id::new("coverage"),
+                Sense::click(),
+            )
             .on_hover_cursor(CursorIcon::PointingHand);
-        let high = link.hovered() || link.has_focus();
-        icon(
-            &p,
-            rect(end_x + 6., y - 7., 14., 14.),
-            "close",
-            if high { c.blue } else { c.sub },
-        );
-        if high {
-            border(&p, summary, 6, c.line);
-        }
-        if link.clicked() {
+        if summary.clicked() {
             j.details = true;
             self.list = None;
         }
-        link.on_hover_text(if used>0{format!("{} de {} ocupados já identificados.\nO percentual mede o espaço mapeado, não o tempo da varredura.\nClique para ver detalhes.",size(j.bytes),size(used))}else{"Clique para ver detalhes da leitura".into()});
-        let info = if compact {
-            format!("{} arquivos", group(j.files))
-        } else {
+        summary.on_hover_text(if used > 0 {
             format!(
-                "{} arquivos    /    {} pastas    /    {} s",
-                group(j.files),
-                group(j.dirs as u64),
-                format!("{:.2}", j.elapsed).replace('.', ",")
+                "{} {} {} {}",
+                size(j.bytes),
+                tr("of", "de"),
+                size(used),
+                tr("used space mapped", "de espaço usado mapeados")
             )
-        };
-        label(
-            &p,
-            pos2(w - 17., y - 1.),
-            Align2::RIGHT_CENTER,
-            info,
-            14.,
-            false,
-            c.sub,
-        );
-
-        let r = rect(12., 108., w - 24., h - 149.);
-        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
-            ui.set_clip_rect(r);
-            j.map.draw(ui, r, j.bytes, active, self.motion);
+        } else {
+            files(j.files)
         });
-        border(
-            &p,
-            r,
-            0,
-            if c.dark {
-                rgb(56, 89, 129)
-            } else {
-                rgb(121, 154, 198)
-            },
+        let errors = j.stats.errors.load(Relaxed);
+        let mut edge = w - 50.;
+        let mut details = tool(
+            ui,
+            rect(w - 42., y - 16., 32., 32.),
+            "info",
+            tr("Scan details and controls", "Detalhes e controles"),
         );
-        let bottom = h - 21.;
-        let mut hint = if j.map.zoom > 1.01 {
-            format!(
-                "{:.0}%   ·   Arraste para mover   ·   Esc para ajustar",
-                j.map.zoom * 100.
-            )
-        } else if compact {
-            "Clique para expandir ou recolher".into()
-        } else {
-            "Clique para expandir ou recolher     /     Role para ampliar     /     Botão direito para opções".into()
-        };
+        if errors > 0 {
+            let count = group(errors as u64);
+            let width = 31.
+                + p.layout_no_wrap(count.clone(), font(13., true), c.sub)
+                    .size()
+                    .x;
+            let hit = rect(edge - width, y - 15., width, 30.);
+            let res = ui
+                .interact(hit, Id::new("read_issues"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let warn = if c.dark {
+                rgb(241, 185, 112)
+            } else {
+                rgb(153, 78, 10)
+            };
+            if res.hovered() || res.has_focus() {
+                p.rect_filled(hit, 5., c.raised);
+            }
+            icon(&p, rect(hit.left() + 4., y - 8., 16., 16.), "warning", warn);
+            label(
+                &p,
+                pos2(hit.right() - 5., y - 1.),
+                Align2::RIGHT_CENTER,
+                count,
+                13.,
+                true,
+                warn,
+            );
+            details |= res.clicked();
+            res.on_hover_text(tr("Read errors", "Falhas de leitura"));
+            edge = hit.left() - 6.;
+        }
+        if details {
+            j.details = true;
+            self.list = None;
+        }
+        let mut context = String::new();
         if let Some((d, slot)) = j.map.hover {
             if let Ok(t) = j.data.try_read() {
                 if let Some(n) = t.branches.get(d).and_then(|v| v.nodes.get(slot)) {
-                    hint = format!(
-                        "{}   ·   {}   ·   {} do mapa",
-                        path_of(&t, &j.drive.path, d).join(&*n.name).display(),
-                        size(n.size),
-                        percent(n.size, j.bytes)
-                    );
+                    context = path_of(&t, &j.drive.path, d)
+                        .join(&*n.name)
+                        .display()
+                        .to_string();
                 }
             }
         }
-        let errors = j.stats.errors.load(Relaxed);
-        let skipped = j.stats.skipped.load(Relaxed);
-        let extras = if errors > 0 || skipped > 0 { 165. } else { 0. };
-        let end = w - 16.;
-        if extras > 0. {
-            let status = rect(end - extras + 6., bottom - 13., extras - 6., 26.);
-            let msg = if errors > 0 {
-                format!(
-                    "{errors} {}",
-                    if errors == 1 {
-                        "falha de leitura"
-                    } else {
-                        "falhas de leitura"
-                    }
-                )
-            } else {
-                format!("{skipped} ignorados")
-            };
-            let info = ui
-                .interact(status, Id::new("errors"), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            let high = info.hovered() || info.has_focus();
-            let fg = if errors > 0 {
-                if c.dark {
-                    rgb(255, 200, 132)
-                } else {
-                    rgb(136, 66, 12)
-                }
-            } else {
-                c.sub
-            };
-            p.rect_filled(
-                status,
-                6.,
-                if errors > 0 {
-                    if c.dark {
-                        rgb(64, 46, 29)
-                    } else {
-                        rgb(255, 238, 213)
-                    }
-                } else {
-                    c.raised
-                },
+        if context.is_empty() && j.map.zoom > 1.01 {
+            context = format!(
+                "{:.0}%   ·   {}",
+                j.map.zoom * 100.,
+                tr("Esc to fit", "Esc para ajustar")
             );
-            if high {
-                border(&p, status, 6, fg);
-            }
-            fit(&p, status.shrink2(vec2(13., 0.)), &msg, 13., true, fg, true);
-            icon(
+        }
+        if !context.is_empty() {
+            fit(
                 &p,
-                rect(status.right() - 18., bottom - 7., 14., 14.),
-                "close",
-                fg,
-            );
-            if info.clicked() {
-                j.details = true;
-                self.list = None;
-            }
-            info.on_hover_text("Ver detalhes e caminhos com falhas de leitura");
-        }
-        let lx = end - extras - 197.;
-        label(
-            &p,
-            pos2(lx, bottom),
-            Align2::LEFT_CENTER,
-            "Arquivos",
-            13.,
-            true,
-            c.sub,
-        );
-        for (i, n) in [1, 2, 10, 100, 1000, 10000, 100000].into_iter().enumerate() {
-            p.rect_filled(
-                rect(lx + 64. + i as f32 * 17., bottom - 5., 16., 11.),
-                1.,
-                tint(n, c.dark).0,
+                rect(end + 22., y - 14., edge - end - 38., 28.),
+                &context,
+                13.,
+                false,
+                c.sub,
+                false,
             );
         }
-        ui.interact(rect(lx,bottom-13.,193.,26.),Id::new("legend"),Sense::hover()).on_hover_text("Área = espaço alocado em base 1024\nAzul mais escuro = mais arquivos\n1  /  2–9  /  10–99  /  100–999  /  1 mil  /  10 mil  /  100 mil ou mais\nAs porcentagens dentro dos blocos usam o total mapeado.");
-        fit(
-            &p,
-            rect(16., bottom - 14., lx - 28., 28.),
-            &hint,
-            13.,
-            false,
-            c.sub,
-            false,
-        );
         if select {
             j.details = false;
             self.list = Some(Listing {

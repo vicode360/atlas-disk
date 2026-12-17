@@ -45,11 +45,7 @@ impl Captions {
             compact.clone()
         };
         let count = if n.dir != 0 {
-            format!(
-                "{} {}",
-                group(n.files),
-                if n.files == 1 { "arquivo" } else { "arquivos" }
-            )
+            files(n.files)
         } else {
             String::new()
         };
@@ -95,6 +91,17 @@ fn expanded(n: &Node, depth: usize, sum: u64, open: &HashMap<usize, bool>, visib
         )
 }
 impl Map {
+    pub fn relabel(&mut self) {
+        for tiles in self.layers.values_mut() {
+            for t in tiles {
+                t.captions.take();
+                if t.slot == usize::MAX {
+                    t.n.name = tr("Other items", "Outros itens").into();
+                }
+            }
+        }
+    }
+
     pub fn toggle(&mut self, d: usize, on: bool, animate: bool) {
         self.motion = animate;
         self.open.insert(d, on);
@@ -226,7 +233,7 @@ impl Map {
                 slot: usize::MAX,
                 n: Node {
                     identity: 0,
-                    name: "Outros itens".into(),
+                    name: tr("Other items", "Outros itens").into(),
                     size: left,
                     files: 0,
                     dir: 0,
@@ -355,9 +362,12 @@ impl Map {
                 r.center(),
                 Align2::CENTER_CENTER,
                 if loading {
-                    "Lendo os primeiros itens…"
+                    tr("Scanning…", "Lendo os primeiros itens…")
                 } else {
-                    "Nenhum espaço mapeado. Confira as permissões ou escolha outra pasta."
+                    tr(
+                        "No space mapped. Check permissions or select another folder.",
+                        "Nenhum espaço mapeado. Confira as permissões ou escolha outra pasta.",
+                    )
                 },
                 16.,
                 true,
@@ -523,7 +533,7 @@ impl Scene<'_> {
                     p.rect_filled(
                         hot,
                         0,
-                        Color32::from_white_alpha(if fg == WHITE { 13 } else { 46 }),
+                        Color32::from_white_alpha(if fg == WHITE { 4 } else { 24 }),
                     );
                 }
                 if response.clicked() || response.secondary_clicked() {
@@ -549,33 +559,25 @@ impl Scene<'_> {
                     });
                 }
                 if hover {
-                    response.on_hover_ui(|ui| {
+                    response.on_hover_ui_at_pointer(|ui| {
                         ui.set_max_width(390.);
                         ui.label(RichText::new(&*n.name).font(font(15., true)));
-                        ui.label(format!("{}  ·  {} bytes", info().amount, group(n.size)));
-                        ui.label(format!("{} do total mapeado", percent(n.size, self.total)));
+                        let mut line =
+                            format!("{}   ·   {}", info().amount, percent(n.size, self.total));
                         if n.dir > 0 {
-                            ui.label(&info().count);
-                            ui.label(
-                                RichText::new(if inside {
-                                    "Clique no título para recolher"
-                                } else if opened {
-                                    "Role para ampliar ou clique para recolher"
-                                } else {
-                                    "Clique para expandir aqui"
-                                })
-                                .color(colors(self.dark).sub),
-                            );
-                        } else if t.slot == usize::MAX {
-                            ui.label("Clique para listar");
-                        } else {
-                            ui.label("Localizar no Explorador");
+                            line.push_str("   ·   ");
+                            line.push_str(&info().count);
                         }
+                        ui.label(RichText::new(line).color(colors(self.dark).sub));
                     });
                 }
             }
             let edge = if hover {
-                rgb(251, 176, 59)
+                if self.dark || fg == WHITE {
+                    rgb(140, 202, 255)
+                } else {
+                    rgb(26, 80, 176)
+                }
             } else if self.dark {
                 rgb(82, 121, 165)
             } else if fg == WHITE {
@@ -681,12 +683,12 @@ impl Scene<'_> {
                         &info().amount
                     }
                 };
-                if w > 42. && h > 30. {
+                if w > 60. && h > 34. {
                     let big = w > 165. && h > 115.;
                     let mid = w > 92. && h > 60.;
                     let roomy = w > 250. && h > 175.;
                     let pt = if roomy {
-                        22.
+                        20.
                     } else if big {
                         18.
                     } else if mid {
@@ -717,9 +719,7 @@ impl Scene<'_> {
                         &p,
                         rect(vis.left() + 2., cy, w - 4., py + 1.),
                         caption(),
-                        if roomy {
-                            19.
-                        } else if big {
+                        if big {
                             16.
                         } else if mid {
                             14.
@@ -730,53 +730,10 @@ impl Scene<'_> {
                         fg,
                         true,
                     );
-                    if big {
-                        let pad = if roomy { 14. } else { 10. };
-                        let sr = label(
-                            &p,
-                            vis.right_bottom() - vec2(pad, pad),
-                            Align2::RIGHT_BOTTOM,
-                            percent(n.size, self.total),
-                            13.,
-                            true,
-                            fg,
-                        );
-                        if n.dir != 0 {
-                            fit(
-                                &p,
-                                rect(
-                                    vis.left() + pad,
-                                    vis.bottom() - pad - 18.,
-                                    sr.left() - vis.left() - pad - 6.,
-                                    18.,
-                                ),
-                                &info().count,
-                                13.,
-                                false,
-                                fg,
-                                false,
-                            );
-                        }
-                        if n.dir != 0 {
-                            icon(
-                                &p,
-                                rect(vis.left() + pad, vis.top() + pad, 18., 18.),
-                                "folder",
-                                fg,
-                            );
-                        }
-                    }
-                    if big && n.dir > 0 {
+                    if hover && n.dir > 0 && w > 80. && h > 58. {
                         icon(
                             &p,
-                            rect(vis.right() - 27., vis.top() + 11., 15., 15.),
-                            "close",
-                            fg,
-                        );
-                    } else if n.dir > 0 && w > 76. && h > 60. {
-                        icon(
-                            &p,
-                            rect(vis.left() + 6., vis.top() + 5., 13., 13.),
+                            rect(vis.right() - 22., vis.top() + 7., 14., 14.),
                             "close",
                             fg,
                         );
@@ -800,7 +757,7 @@ impl Scene<'_> {
                         fg,
                         false,
                     );
-                } else if w > 45. && h >= 16. {
+                } else if w > 55. && h >= 22. {
                     fit(
                         &p,
                         vis.shrink2(vec2(2., 0.)),
@@ -1013,6 +970,26 @@ mod tests {
             }
             assert!(matches!(m.hit.take(),Some(Action::Menu(a,b)) if (a,b)==(d,slot)));
         }
+    }
+    #[test]
+    fn changing_language_refreshes_cached_labels_without_rebuilding_the_tree() {
+        crate::lang::set(false);
+        let mut t = tree();
+        t.branches[ROOT].nodes[0].size = 1536;
+        t.size = 1896;
+        let mut m = Map::default();
+        m.snapshot(&t);
+        let labels = |m: &Map| {
+            let tile = &m.layers[&ROOT][0];
+            let caption = tile.captions.get_or_init(|| Captions::new(&tile.n));
+            (caption.amount.clone(), caption.count.clone())
+        };
+        assert_eq!(labels(&m), ("1.5 KB".into(), "3 files".into()));
+        crate::lang::set(true);
+        m.relabel();
+        assert_eq!(labels(&m), ("1,5 KB".into(), "3 arquivos".into()));
+        assert_eq!(m.layers[&ROOT][0].n.name.as_ref(), "Users");
+        crate::lang::set(false);
     }
     #[test]
     fn area_tracks_bytes() {

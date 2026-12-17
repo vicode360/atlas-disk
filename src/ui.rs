@@ -1,3 +1,4 @@
+pub use crate::lang::{decimal, files, pt, tr};
 use eframe::egui::*;
 use std::{path::PathBuf, ptr::null_mut};
 use windows_sys::Win32::Storage::FileSystem::*;
@@ -72,10 +73,12 @@ pub fn switch_theme(ui: &Ui, r: Rect, dark: bool) -> bool {
     let active = res.hovered() || res.has_focus();
     let bg = if active { c.hover } else { c.panel };
     p.rect_filled(r, 7., bg);
-    border(p, r, 7, if active { c.blue } else { c.line });
+    if res.has_focus() {
+        border(p, r, 7, c.blue);
+    }
     let o = r.center();
     if dark {
-        let sun = rgb(255, 211, 122);
+        let sun = if active { c.blue } else { c.sub };
         p.circle_stroke(o, 4.3, Stroke::new(1.6_f32, sun));
         for i in 0..8 {
             let v = Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
@@ -86,11 +89,46 @@ pub fn switch_theme(ui: &Ui, r: Rect, dark: bool) -> bool {
         p.circle_filled(o + vec2(3.6, -3.6), 7.4, bg);
     }
     res.on_hover_text(if dark {
-        "Usar tema claro"
+        tr("Light mode", "Usar tema claro")
     } else {
-        "Usar tema escuro"
+        tr("Dark mode", "Usar tema escuro")
     })
     .clicked()
+}
+pub fn tool(ui: &Ui, r: Rect, glyph: &str, help: &str) -> bool {
+    let c = colors(ui.visuals().dark_mode);
+    let resp = ui
+        .interact(r, ui.id().with(("tool", glyph)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let high = resp.hovered() || resp.has_focus();
+    let p = ui.painter();
+    if high {
+        p.rect_filled(r, 6., c.hover);
+    }
+    if resp.has_focus() {
+        border(p, r, 6, c.blue);
+    }
+    let fg = if high { c.blue } else { c.sub };
+    if glyph == "language" {
+        label(
+            p,
+            r.center() - vec2(0., 1.),
+            Align2::CENTER_CENTER,
+            tr("EN", "PT"),
+            14.,
+            true,
+            fg,
+        );
+    } else {
+        icon(
+            p,
+            Rect::from_center_size(r.center(), Vec2::splat(19.)),
+            glyph,
+            fg,
+        );
+    }
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, help));
+    resp.on_hover_text(help).clicked()
 }
 pub fn fonts(ctx: &Context) {
     let mut f = FontDefinitions::default();
@@ -130,7 +168,7 @@ pub fn apply_theme(ctx: &Context, dark: bool) {
         };
         s.visuals.hyperlink_color = c.blue;
         s.spacing.button_padding = vec2(12., 7.);
-        s.interaction.tooltip_delay = 0.32;
+        s.interaction.tooltip_delay = 0.48;
         s.text_styles.insert(TextStyle::Heading, font(18., true));
         s.text_styles.insert(TextStyle::Body, font(14., false));
         s.text_styles.insert(TextStyle::Button, font(14., true));
@@ -195,7 +233,7 @@ pub fn size(n: u64) -> String {
             } else {
                 format!("{f:.1}")
             };
-            return format!("{} {u}", a.trim_end_matches(".0").replace('.', ","));
+            return format!("{} {u}", decimal(a.trim_end_matches(".0")));
         }
         f /= 1024.;
     }
@@ -207,22 +245,19 @@ pub fn percent(part: u64, total: u64) -> String {
     }
     let pct = 100. * part as f64 / total as f64;
     if part > 0 && pct < 0.1 {
-        return "<0,1%".into();
+        return tr("<0.1%", "<0,1%").into();
     }
     if part < total && pct >= 99.95 {
-        return ">99,9%".into();
+        return tr(">99.9%", ">99,9%").into();
     }
-    format!(
-        "{}%",
-        format!("{pct:.1}").trim_end_matches(".0").replace('.', ",")
-    )
+    format!("{}%", decimal(format!("{pct:.1}").trim_end_matches(".0")))
 }
 pub fn group(n: u64) -> String {
     let mut s = n.to_string();
     let mut i = s.len();
     while i > 3 {
         i -= 3;
-        s.insert(i, '.');
+        s.insert(i, if pt() { '.' } else { ',' });
     }
     s
 }
@@ -242,6 +277,16 @@ pub fn icon(p: &Painter, r: Rect, name: &str, c: Color32) {
             ] {
                 p.rect_filled(Rect::from_min_max(a(x, y), a(x + w, y + h)), 2., col);
             }
+        }
+        "warning" => {
+            path(&[(12., 3.), (22., 21.), (2., 21.), (12., 3.)]);
+            path(&[(12., 9.), (12., 14.)]);
+            p.circle_filled(a(12., 17.), 1., c);
+        }
+        "info" => {
+            p.circle_stroke(r.center(), r.width() * 0.41, l);
+            path(&[(12., 10.), (12., 17.)]);
+            p.circle_filled(a(12., 7.), 1., c);
         }
         "copy" => {
             p.rect_stroke(
@@ -356,13 +401,7 @@ pub fn button(ui: &Ui, r: Rect, glyph: &str, txt: &str, primary: bool) -> bool {
         true,
         fg,
     );
-    let clicked = resp.clicked();
-    if glyph == "list" {
-        resp.on_hover_text("Listar itens e filtrar por nome   ·   Ctrl+F");
-    } else if glyph == "refresh" {
-        resp.on_hover_text("Analisar novamente   ·   F5");
-    }
-    clicked
+    resp.clicked()
 }
 #[derive(Clone, Default)]
 pub struct Drive {
@@ -384,7 +423,7 @@ pub fn drives() -> Vec<Drive> {
         let wide: Vec<_> = path.encode_utf16().chain([0]).collect();
         let mut d = Drive {
             path: path.clone().into(),
-            title: format!("Unidade ({c}:)"),
+            title: format!("{} ({c}:)", tr("Drive", "Unidade")),
             ..Default::default()
         };
         let kind = unsafe { GetDriveTypeW(wide.as_ptr()) };
@@ -415,9 +454,9 @@ pub fn drives() -> Vec<Drive> {
             d.fs = clean(&fs);
             let title = if name.is_empty() {
                 if kind == 2 {
-                    "Disco removível"
+                    tr("Removable drive", "Disco removível")
                 } else {
-                    "Disco local"
+                    tr("Local Disk", "Disco local")
                 }
             } else {
                 &name
@@ -437,7 +476,7 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
     let vp = ui.max_rect();
     let w = (vp.width() - 64.).min(594.);
     let x = vp.center().x - w / 2.;
-    let h = (disks.len() as f32 * 87. + 204.).min(vp.height() - 32.);
+    let h = (disks.len() as f32 * 87. + 170.).min(vp.height() - 32.);
     let y = (vp.center().y - h / 2.).max(16.);
     let p = ui.painter().clone();
     icon(&p, rect(x, y, 24., 24.), "brand", c.blue);
@@ -452,24 +491,15 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
     );
     label(
         &p,
-        pos2(x, y + 48.),
+        pos2(x, y + 47.),
         Align2::LEFT_TOP,
-        "Escolha um disco ou uma pasta",
-        30.,
+        tr("Select a drive", "Escolha um disco"),
+        26.,
         true,
         c.ink,
     );
-    label(
-        &p,
-        pos2(x, y + 96.),
-        Align2::LEFT_TOP,
-        "Clique em um disco ou arraste uma pasta para esta janela.",
-        15.,
-        false,
-        c.sub,
-    );
     let mut choice = None;
-    let box_r = rect(x - 3., y + 137., w + 6., h - 195.);
+    let box_r = rect(x - 3., y + 100., w + 6., h - 158.);
     ui.scope_builder(UiBuilder::new().max_rect(box_r), |ui| {
         ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -541,12 +571,13 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                     );
                     let detail = if d.capacity > 0 {
                         format!(
-                            "{} livres de {}",
+                            "{} {} {}",
                             size(d.capacity - d.used),
+                            tr("free of", "livres de"),
                             size(d.capacity)
                         )
                     } else {
-                        "Selecionar unidade".into()
+                        tr("Select drive", "Selecionar unidade").into()
                     };
                     label(
                         p,
@@ -557,22 +588,13 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                         false,
                         c.sub,
                     );
-                    let rail = rect(l, r.top() + 49., right - l - 99., 6.);
+                    let rail = rect(l, r.top() + 49., right - l, 5.);
                     p.rect_filled(rail, 3., c.line);
                     if d.capacity > 0 {
-                        label(
-                            p,
-                            pos2(right, r.top() + 51.),
-                            Align2::RIGHT_CENTER,
-                            format!("{} usados", percent(d.used, d.capacity)),
-                            13.,
-                            true,
-                            c.sub,
-                        );
                         p.rect_filled(
                             Rect::from_min_size(
                                 rail.min,
-                                vec2(k * rail.width() * d.used as f32 / d.capacity as f32, 6.),
+                                vec2(k * rail.width() * d.used as f32 / d.capacity as f32, 5.),
                             ),
                             3.,
                             c.blue,
@@ -588,6 +610,12 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
                         "arrow",
                         if active { c.blue } else { c.sub },
                     );
+                    let resp = resp.on_hover_text(format!(
+                        "{}  ·  {} {}",
+                        d.path.display(),
+                        percent(d.used, d.capacity),
+                        tr("used", "usados")
+                    ));
                     if resp.clicked() {
                         choice = Some(Some(Pick::Disk(d.clone())))
                     }
@@ -598,7 +626,7 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
         ui,
         rect(x, y + h - 46., 155., 40.),
         "folder",
-        "Escolher pasta",
+        tr("Choose folder", "Escolher pasta"),
         true,
     ) {
         choice = Some(Some(Pick::Folder));
@@ -608,7 +636,7 @@ pub fn chooser(ui: &mut Ui, disks: &[Drive], cancel: bool) -> Option<Option<Pick
             ui,
             rect(x + w - 114., y + h - 46., 114., 40.),
             "close",
-            "Cancelar",
+            tr("Cancel", "Cancelar"),
             false,
         ) || ui.input(|i| i.key_pressed(Key::Escape)))
     {

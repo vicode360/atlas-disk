@@ -112,7 +112,7 @@ fn list(path: &Path, s: &Stats, nodes: &mut Vec<Raw>) -> std::io::Result<()> {
                         branch: usize::from(dir),
                     });
                 } else {
-                    s.issue(path, "Nome de arquivo inválido nesta pasta");
+                    s.issue(path, "Invalid filename in this folder");
                 }
             }
             if r.NextEntryOffset == 0 {
@@ -132,10 +132,10 @@ fn walk(path: &Path, id: usize, s: &Stats, tx: &mpsc::SyncSender<Batch>, depth: 
     }
     let mut nodes = Vec::new();
     if depth > 512 {
-        s.issue(path, "Limite de profundidade alcançado");
+        s.issue(path, "Folder depth limit reached");
     } else if let Err(err) = list(path, s, &mut nodes) {
         if err.kind() == std::io::ErrorKind::PermissionDenied {
-            s.issue(path, "Acesso negado pelo Windows");
+            s.issue(path, "Access denied by Windows");
         } else {
             s.issue(path, err);
         }

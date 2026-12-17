@@ -84,11 +84,15 @@ fn path_card(ui: &mut Ui, t: &Target) {
             });
             ui.add_space(4.);
             let kind = if t.is_dir {
-                format!("Pasta   ·   {} arquivos encontrados", group(t.count))
+                format!(
+                    "{}   ·   {}",
+                    tr("Folder", tr("Folder", "Pasta")),
+                    files(t.count)
+                )
             } else {
-                "Arquivo".into()
+                tr("File", "Arquivo").into()
             };
-            ui.label(RichText::new(format!("{kind}   ·   {} no mapa", size(t.size))).color(c.sub));
+            ui.label(RichText::new(format!("{kind}   ·   {}", size(t.size))).color(c.sub));
         });
 }
 impl FileDialog {
@@ -104,7 +108,9 @@ impl FileDialog {
     fn begin(t: Target, mode: Mode) -> Self {
         let (tx, rx) = mpsc::channel();
         let item = t.clone();
+        let portuguese = pt();
         std::thread::spawn(move || {
+            crate::lang::set(portuguese);
             let _ = tx.send(item.apply(mode));
         });
         Self::Working(rx, t, mode)
@@ -154,7 +160,11 @@ impl FileDialog {
                             Align2::LEFT_BOTTOM,
                             format!(
                                 "{}   ·   {}",
-                                if item.is_dir { "Pasta" } else { "Arquivo" },
+                                if item.is_dir {
+                                    tr("Folder", "Pasta")
+                                } else {
+                                    tr("File", "Arquivo")
+                                },
                                 size(item.size)
                             ),
                             13.,
@@ -162,15 +172,16 @@ impl FileDialog {
                             c.sub,
                         );
                         ui.separator();
-                        if *dir > 0 && row(ui, "Ver conteúdo", "list", false) {
+                        if *dir > 0 && row(ui, tr("Browse folder", "Ver conteúdo"), "list", false)
+                        {
                             next = Next::List(*dir);
                         }
                         if row(
                             ui,
                             if item.is_dir {
-                                "Abrir no Explorador"
+                                tr("Open in Explorer", "Abrir no Explorador")
                             } else {
-                                "Localizar no Explorador"
+                                tr("Show in Explorer", "Localizar no Explorador")
                             },
                             "folder",
                             false,
@@ -178,15 +189,25 @@ impl FileDialog {
                             reveal(&item.path, !item.is_dir);
                             next = Next::Close;
                         }
-                        if row(ui, "Copiar caminho", "copy", false) {
+                        if row(ui, tr("Copy path", "Copiar caminho"), "copy", false) {
                             ctx.copy_text(item.path.display().to_string());
                             next = Next::Close;
                         }
                         ui.separator();
-                        if row(ui, "Mover para a Lixeira", "trash", false) {
+                        if row(
+                            ui,
+                            tr("Move to Recycle Bin", "Mover para a Lixeira"),
+                            "trash",
+                            false,
+                        ) {
                             next = Next::Replace(Self::Confirm(item.clone(), Mode::Trash));
                         }
-                        if row(ui, "Excluir permanentemente", "erase", true) {
+                        if row(
+                            ui,
+                            tr("Delete permanently", "Excluir permanentemente"),
+                            "erase",
+                            true,
+                        ) {
                             next = Next::Replace(Self::Confirm(item.clone(), Mode::Erase));
                         }
                     });
@@ -204,26 +225,26 @@ impl FileDialog {
                     .frame(Frame::popup(&ctx.style()).inner_margin(22).corner_radius(12.))
                     .show(ctx,|ui|{
                         ui.set_width(465.);
-                        let title=if erase{"Excluir permanentemente?"}else{"Mover para a Lixeira?"};
+                        let title=if erase{tr("Delete permanently?","Excluir permanentemente?")}else{tr("Move to Recycle Bin?","Mover para a Lixeira?")};
                         ui.label(RichText::new(title).font(font(22.,true)).color(if erase{c.danger}else{c.ink}));
                         ui.add_space(11.);
                         path_card(ui,t);
                         ui.add_space(11.);
                         if t.is_dir{
-                           ui.label("A ação inclui todo o conteúdo atual da pasta, inclusive itens que o Atlas não conseguiu ler.");
+                           ui.label(tr("Includes everything in this folder, even items Atlas could not read.","A ação inclui todo o conteúdo atual da pasta, inclusive itens que o Atlas não conseguiu ler."));
                            ui.add_space(6.);
                         }
                         let warning=if erase{
-                           "O item não passará pela Lixeira. Essa ação não pode ser desfeita."
+                           tr("This skips the Recycle Bin and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita.")
                         }else{
-                           "Você poderá restaurar o item pela Lixeira do Windows. O espaço só será liberado quando ele for excluído de lá."
+                           tr("You can restore this item from the Recycle Bin. It will still use disk space until removed from the bin.","Você poderá restaurar o item pela Lixeira do Windows. O espaço só será liberado quando ele for excluído de lá.")
                         };
                         ui.label(warning);
                         ui.add_space(17.);
                         ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                           let action=if erase{"Excluir permanentemente"}else{"Mover para a Lixeira"};
+                           let action=if erase{tr("Delete permanently","Excluir permanentemente")}else{tr("Move to Recycle Bin","Mover para a Lixeira")};
                            confirmed=button_for(ui,action,erase);
-                           cancel=ui.add_sized([95.,36.],Button::new("Cancelar")).clicked();
+                           cancel=ui.add_sized([95.,36.],Button::new(tr("Cancel","Cancelar"))).clicked();
                         });
                     });
                 if cancel || r.should_close() {
@@ -236,24 +257,28 @@ impl FileDialog {
             }
             Self::Working(rx, t, mode) => match rx.try_recv() {
                 Ok(Ok(())) => Next::Refresh(if *mode == Mode::Trash {
-                    "Item enviado à Lixeira"
+                    tr("Moved to Recycle Bin", "Item enviado à Lixeira")
                 } else {
-                    "Item excluído permanentemente"
+                    tr("Deleted permanently", "Item excluído permanentemente")
                 }),
                 Ok(Err(msg)) => Next::Replace(Self::Error(t.clone(), *mode, msg)),
                 Err(mpsc::TryRecvError::Disconnected) => Next::Replace(Self::Error(
                     t.clone(),
                     *mode,
-                    "A operação foi interrompida.".into(),
+                    tr(
+                        "The operation was interrupted.",
+                        "A operação foi interrompida.",
+                    )
+                    .into(),
                 )),
                 Err(mpsc::TryRecvError::Empty) => {
                     Modal::new(Id::new("working")).show(ctx, |ui| {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(if *mode == Mode::Trash {
-                                "Movendo para a Lixeira…"
+                                tr("Moving to Recycle Bin…", "Movendo para a Lixeira…")
                             } else {
-                                "Excluindo permanentemente…"
+                                tr("Deleting permanently…", "Excluindo permanentemente…")
                             });
                         });
                     });
@@ -268,25 +293,34 @@ impl FileDialog {
                     .show(ctx, |ui| {
                         ui.set_width(464.);
                         ui.heading(if *mode == Mode::Trash {
-                            "Não foi possível confirmar a reciclagem"
+                            tr(
+                                "Could not confirm move to Recycle Bin",
+                                "Não foi possível confirmar a reciclagem",
+                            )
                         } else {
-                            "Não foi possível concluir a exclusão"
+                            tr(
+                                "Could not complete deletion",
+                                "Não foi possível concluir a exclusão",
+                            )
                         });
                         ui.add_space(9.);
                         path_card(ui, t);
                         ui.add_space(9.);
                         ui.label(why.as_str());
                         ui.label(
-                            RichText::new("Atualize o mapa para conferir o estado atual do item.")
-                                .color(c.sub),
+                            RichText::new(tr(
+                                "Rescan to check the item.",
+                                "Atualize o mapa para conferir o estado atual do item.",
+                            ))
+                            .color(c.sub),
                         );
                         ui.add_space(14.);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Fechar").clicked() {
+                            if ui.button(tr("Close", "Fechar")).clicked() {
                                 next = Next::Close;
                             }
-                            if ui.button("Atualizar mapa").clicked() {
-                                next = Next::Refresh("Atualizando o mapa…");
+                            if ui.button(tr("Rescan", "Atualizar mapa")).clicked() {
+                                next = Next::Refresh(tr("Rescanning…", "Atualizando o mapa…"));
                             }
                         });
                     });
