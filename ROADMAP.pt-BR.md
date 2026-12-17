@@ -1,5 +1,7 @@
 # Atlas · Roadmap
 
+Acompanhe a [validação da beta e as pendências](docs/beta-validation.md). As listas abaixo registram os critérios planejados.
+
 [English](ROADMAP.md) · [Guia do Atlas](README.pt-BR.md)
 
 **17 de dezembro de 2026** · Windows x64 · Rust + egui · Base `0.5.0` (`c900275`)

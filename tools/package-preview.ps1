@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# Private prereleases only. Does not create a tag, upload files or publish a release.
+# Prereleases only. Does not create a tag, upload files or publish a release.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$OutputDirectory)
 
@@ -56,12 +56,15 @@ try {
         binarySha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         lockedTargetPackages = $dependencies
     }
+    $notices = & (Join-Path $PSScriptRoot 'third-party.ps1') -Graph $graph
     $zip = [IO.Compression.ZipFile]::Open($archive, [IO.Compression.ZipArchiveMode]::Create)
     try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $exe, 'Atlas.exe')
-        foreach ($doc in 'README.md','README.pt-BR.md','CHANGELOG.md','ROADMAP.md','ROADMAP.pt-BR.md','SECURITY.md','SUPPORT.md','docs/Atlas-0.7-protocolo-de-benchmark.md') {
+        foreach ($doc in 'LICENSE','docs/beta-validation.md','docs/atlas-map.png','README.md','README.pt-BR.md','CHANGELOG.md','ROADMAP.md','ROADMAP.pt-BR.md','SECURITY.md','SUPPORT.md','docs/Atlas-0.7-protocolo-de-benchmark.md') {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path -LiteralPath $doc).Path,$doc)
         }
+        $thirdParty = [IO.StreamWriter]::new($zip.CreateEntry('THIRD-PARTY-NOTICES.txt').Open())
+        try { $thirdParty.Write($notices) } finally { $thirdParty.Dispose() }
         $manifest = [IO.StreamWriter]::new($zip.CreateEntry('build.json').Open())
         try { $manifest.WriteLine(($meta | ConvertTo-Json -Depth 8)) } finally { $manifest.Dispose() }
     } finally { $zip.Dispose() }

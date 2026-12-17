@@ -1,6 +1,20 @@
-# Atlas 0.9.0-alpha.1 para Windows x64
+# Atlas 1.0.0-beta.1 para Windows x64
 
 [Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
+
+## Beta para Windows x64
+
+[Baixar o ZIP portátil e o SHA256SUMS](https://github.com/vicode360/atlas-disk/releases/tag/v1.0.0-beta.1) · [Medições e testes pendentes](docs/beta-validation.md) · [Relatar problema](https://github.com/vicode360/atlas-disk/issues/new/choose)
+
+Na pasta do download, rode o comando abaixo e compare o resultado com o código em `SHA256SUMS`. Se houver diferença, descarte o arquivo.
+
+```powershell
+Get-FileHash .\Atlas-1.0.0-beta.1-windows-x64.zip -Algorithm SHA256
+```
+
+Extraia o ZIP em uma pasta sua. O executável ainda não tem assinatura digital. Use arquivos descartáveis para testar exclusões. Faltam testes manuais com HD físico, Narrador, VM limpa sem Rust e Lixeira desativada ou cheia.
+
+![Menu de pasta do Atlas com dados fictícios](docs/atlas-map.png)
 
 A interface abre em inglês. Clique em **EN** para mudar para português e em **PT** para voltar ao inglês. A escolha é salva em `%LOCALAPPDATA%\Atlas\language.txt`.
 
@@ -11,7 +25,7 @@ Execute Atlas.exe e clique em um disco. Para analisar só uma pasta, use Escolhe
 - O tamanho do bloco representa os bytes alocados. A intensidade do azul indica a contagem de arquivos em faixas de 1, 2–9, 10–99, 100–999, 1.000–9.999, 10.000–99.999 e 100.000 ou mais.
 - Clique em uma pasta para revelar o próximo nível no mesmo bloco. Clique no cabeçalho com o nome para recolher. Vários ramos podem ficar abertos. As pastas maiores da raiz já começam expandidas.
 - Use a roda para ampliar no cursor, arraste para deslocar e pressione Esc para ajustar. Blocos pequenos podem acionar ampliação automática. Passe o cursor para ver a porcentagem e a contagem de arquivos da pasta.
-- Clique com o botão direito numa pasta e escolha **Ver conteúdo** para listar seus itens. O ícone de lista lista a raiz. A lista permite filtrar por nome, copiar o caminho e abrir o Explorador. Um clique em arquivo pede ao Explorador que o localize.
+- Clique com o botão direito numa pasta e escolha **Ver conteúdo** para listar seus itens. O ícone de lista abre a raiz. A lista permite filtrar por nome, copiar o caminho e abrir o Explorador. Um clique em arquivo pede ao Explorador que o localize.
 - F5 repete a análise da raiz. Parar preserva a leitura parcial. Nova análise abre a seleção.
 - Ctrl+F abre o filtro da pasta exibida na lista. Se a lista estiver fechada, começa pela raiz da análise.
 - Clique no ícone de informações ou no aviso do rodapé para consultar as falhas registradas. São guardados na memória até 160 exemplos por análise. Clique em um caminho para copiá-lo ou em Copiar lista para copiar os exemplos.
@@ -23,7 +37,7 @@ Clique com o botão direito no arquivo, na pasta ou no título de uma pasta expa
 - **Mover para a Lixeira** usa o Windows após validar o item em NTFS local fixo. O Atlas reconfere a identidade antes do envio e verifica o mesmo objeto na Lixeira depois. O Windows move por caminho e a operação não é atômica com a conferência. Evite alterações simultâneas. Se o Windows sinalizar exclusão direta, o Atlas veta a operação e nunca repete o pedido como exclusão permanente.
 - **Excluir permanentemente** exige uma confirmação própria e não pode ser desfeito. A análise precisa estar concluída em uma unidade NTFS local fixa. O Atlas confere o GUID e o número de série da unidade, os identificadores, o tipo, o caminho normalizado e os diretórios ancestrais. Caminhos do sistema, pontos de reanálise e itens não verificados são bloqueados.
 - Para uma pasta, o Atlas primeiro compara o conteúdo com a análise. Depois confere cada item outra vez e remove pela referência já aberta, sem repetir a exclusão pelo nome. Uma entrada nova, ausente ou inacessível interrompe o processo. O que já foi excluído antes da falha não pode ser recuperado pelo Atlas.
-- O mapa é atualizado após o sucesso ou quando você fecha a mensagem de erro. O Atlas procura manter os ramos abertos na mesma unidade.
+- Após a confirmação do Windows, o Atlas atualiza só o ramo afetado e os totais dos pais. O zoom e as outras pastas abertas continuam no lugar. Mover para a Lixeira mantém o espaço ocupado. Se a operação falhar ou o resultado for incerto, confira o item e pressione **F5** antes de outra remoção. O Atlas só libera a exclusão depois da leitura completa.
 
 ## Interpretar os números
 
@@ -82,13 +96,12 @@ Inicie **Procurar arquivos idênticos** apenas quando quiser comparar o conteúd
 
 Abra **Configurações do cache local** para guardar ou apagar uma prévia da última análise concluída. O padrão é desativado. O cache guarda nomes, tamanhos e identificadores da origem em texto simples, numa pasta de configurações verificada em NTFS local fixo. Só um processo do Atlas pode usar o cache por vez. Desativar ou limpar apaga as prévias, inclusive arquivos temporários abandonados. Ao escolher a mesma origem NTFS local fixa, o Atlas pode mostrar a data e o mapa anterior, somente para leitura, enquanto faz uma nova análise. Cache de outra origem ou volume, ou danificado, não é usado. A busca, a inspeção de itens e qualquer exclusão usam somente a análise nova.
 
-## Validação local da versão 0.3
-
-Comparação da versão 0.2 com a 0.3 em release, com aquecimento separado e ordem alternada no mesmo PC. Os resultados variam com o disco, a carga e o cache do Windows.
-
-- Desenho do mapa em CPU, incluindo tesselação egui. Cenário sintético de 2.000 itens em cinco pastas, 1360 × 768. Mediana de cinco medianas de 180 quadros após 20 de aquecimento por execução. 1,737 ms na versão anterior e 0,929 ms na nova. Esse indicador não mede GPU ou FPS na tela.
-- Leitura de 36.865 arquivos e 8.356 pastas do registro local de fontes do Cargo. Medianas de 13 leituras por versão com cache aquecido e dez threads. 82 ms e 80 ms. As duas versões retornaram 1.229.906.136 bytes e zero falhas na amostra. A diferença de tempo da varredura é pequena em relação à variação entre leituras.
-
 ## Benchmark NTFS
 
 Compile com `cargo build --release --locked --bin bench`. Em uma árvore sintética, `bench.exe <pasta> --ntfs` compara os identificadores com a [enumeração da MFT](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_enum_usn_data), lê o [diário USN](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_usn_journal), atualiza os ramos afetados e compara o resultado com outra leitura completa. As consultas abrangem o volume em modo de leitura. O benchmark descarta registros alheios à árvore, imprime apenas métricas agregadas e não pede elevação. `ntfs=fallback` indica que a leitura normal rodou sem validar o caminho rápido. Siga o [protocolo de medição](docs/Atlas-0.7-protocolo-de-benchmark.md) antes de interpretar os tempos. O Atlas.exe continua usando o scanner normal.
+
+## Desinstalar e apagar dados locais
+
+Feche o Atlas e remova a pasta extraída. Para apagar também as preferências, as prévias e o histórico, abra `%LOCALAPPDATA%\Atlas` no Explorador, confira o caminho e remova a pasta do aplicativo. Isso apaga os retratos locais. Os arquivos analisados continuam onde estão.
+
+O código do Atlas usa a [licença MIT](LICENSE). O ZIP inclui os avisos em `THIRD-PARTY-NOTICES.txt` e as versões das dependências em `build.json`. Veja [Suporte](SUPPORT.md) e o [canal privado de segurança](SECURITY.md).
