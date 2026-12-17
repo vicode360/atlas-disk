@@ -1,0 +1,35 @@
+name: Feature request
+description: Describe a task and a way to test the improvement.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic data only. English and Portuguese are welcome."
+  - type: input
+    id: area
+    attributes:
+      label: Area
+      placeholder: "Map, scanning, file list, language, accessibility or another area"
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Include the current workaround and why the change matters.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How would you test the result?
+      description: Describe one synthetic example and the outcome you would expect.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed personal paths, real filenames and private information.
+          required: true
