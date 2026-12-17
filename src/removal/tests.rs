@@ -235,12 +235,17 @@ fn recycle_rejects_stale_item_before_entering_shell() {
 #[ignore = "Disposable Windows NTFS VM only. Moves synthetic items into the Recycle Bin"]
 fn disposable_recycle_fixture() {
     let f = Fixture::new();
-    f.file().apply(Mode::Trash).unwrap();
+    let target = f.file();
+    target.apply(Mode::Trash).unwrap();
+    assert!(target.tree.read().unwrap().branches[ROOT].nodes.is_empty());
     assert!(!f.item().try_exists().unwrap());
     let folder = f.base().join("folder");
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("child.txt"), b"fixture").unwrap();
-    f.select().apply(Mode::Trash).unwrap();
+    let target = f.select();
+    target.apply(Mode::Trash).unwrap();
+    let t = target.tree.read().unwrap();
+    assert_eq!((t.files, t.size, t.dirs), (0, 0, 1));
     assert!(!folder.try_exists().unwrap());
 }
 
@@ -248,11 +253,99 @@ fn disposable_recycle_fixture() {
 #[ignore = "Run only on disposable NTFS VM: actually erases synthetic files and directories"]
 fn disposable_windows_fixture() {
     let f = Fixture::new();
-    f.file().apply(Mode::Erase).unwrap();
+    let target = f.file();
+    target.apply(Mode::Erase).unwrap();
+    assert!(target.tree.read().unwrap().branches[ROOT].nodes.is_empty());
     assert!(!f.item().try_exists().unwrap());
     let folder = f.base().join("folder");
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("child.txt"), b"fixture").unwrap();
-    f.select().apply(Mode::Erase).unwrap();
+    let target = f.select();
+    target.apply(Mode::Erase).unwrap();
+    let t = target.tree.read().unwrap();
+    assert_eq!((t.files, t.size, t.dirs), (0, 0, 1));
     assert!(!folder.try_exists().unwrap());
+}
+
+#[test]
+fn detach_preserves_other_branches_and_transfers_link_ownership() {
+    let f = Fixture::new();
+    let root = f.base();
+    for name in ["a", "b", "c"] {
+        fs::create_dir(root.join(name)).unwrap()
+    }
+    fs::write(root.join("a/original"), [42; 16384]).unwrap();
+    fs::hard_link(root.join("a/original"), root.join("b/alias")).unwrap();
+    fs::write(root.join("a/extra"), [1; 4096]).unwrap();
+    fs::write(root.join("c/other"), [2; 8192]).unwrap();
+    let data = Shared::default();
+    scan(&root, &Stats::default(), 4, &data);
+    let mut t = data.write().unwrap();
+    let lookup = |t: &Tree, name: &str| {
+        t.branches[ROOT]
+            .nodes
+            .iter()
+            .find(|n| &*n.name == name)
+            .unwrap()
+            .clone()
+    };
+    let a = lookup(&t, "a");
+    let b = lookup(&t, "b");
+    let c = lookup(&t, "c");
+    let keep = t.branches[c.dir].nodes.as_ptr();
+    let alias = t.branches[b.dir].nodes[0].clone();
+    assert!(a.size > 0 && alias.allocated > 0);
+    let before = (t.files, t.size, t.dirs);
+    assert!(t
+        .detach(&root.join("a"), a.identity + 1, true, None)
+        .is_none());
+    assert_eq!((t.files, t.size, t.dirs), before);
+    // No disk change here. A rescan would still see a, so the assertions
+    // distinguish an in-memory edit from rebuilding any subtree.
+    t.detach(&root.join("a"), a.identity, true, None).unwrap();
+    assert_eq!(t.branches[c.dir].nodes.as_ptr(), keep);
+    assert_eq!((t.files, t.dirs), (2, 3));
+    assert_eq!(lookup(&t, "b").size, alias.allocated);
+    assert_eq!(t.size, c.size + alias.allocated);
+    assert!(t.branches[a.dir].nodes.is_empty());
+    for (slot, n) in t.branches[ROOT].nodes.iter().enumerate() {
+        assert_eq!(t.branches[n.dir].parent, Some((ROOT, slot)));
+    }
+    t.detach(&root.join("b/alias"), alias.identity, false, Some(100))
+        .unwrap();
+    assert_eq!(t.size, c.size);
+    assert_eq!(lookup(&t, "b").files, 0);
+    assert_eq!(lookup(&t, "b").modified, 100);
+    assert!(t.complete);
+}
+#[test]
+fn zero_byte_removal_does_not_change_occupied_space() {
+    let f = Fixture::new();
+    fs::write(f.item(), []).unwrap();
+    let sel = f.select();
+    let mut t = sel.tree.write().unwrap();
+    t.detach(&sel.path, sel.id, false, None).unwrap();
+    assert_eq!((t.files, t.size, t.dirs), (0, 0, 1));
+    assert!(t.detach(&sel.path, sel.id, false, None).is_none());
+}
+
+#[test]
+fn long_unicode_paths_and_empty_folders_survive_scan() {
+    let f = Fixture::new();
+    let mut dir = f.base();
+    for _ in 0..8 {
+        dir = dir.join("Pasta longa com espaço e acentuação");
+        fs::create_dir(&dir).unwrap();
+    }
+    fs::create_dir(dir.join("空")).unwrap();
+    fs::write(dir.join("ação-📁.txt"), [1; 4096]).unwrap();
+    let data = Shared::default();
+    let stats = Stats::default();
+    scan(&f.base(), &stats, 2, &data);
+    let tree = data.read().unwrap();
+    assert_eq!(stats.errors.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!((tree.dirs, tree.files), (10, 1));
+    let nodes = || tree.branches.iter().flat_map(|branch| &branch.nodes);
+    assert!(nodes().any(|node| &*node.name == "ação-📁.txt" && node.logical == 4096));
+    assert!(nodes().any(|node| &*node.name == "空" && node.dir != 0 && node.files == 0));
 }

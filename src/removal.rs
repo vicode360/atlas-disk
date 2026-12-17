@@ -264,7 +264,20 @@ impl Target {
         match mode {
             Mode::Trash => self.checked(Some(recycle::send), |_, _| Err(changed())),
             Mode::Erase => self.execute(Pin::erase),
-        }
+        }?;
+        // Shell success and permanent handle disposition have independent
+        // confirmation paths. Neither patches the model until confirmed.
+        use std::os::windows::fs::MetadataExt;
+        let time = self
+            .path
+            .parent()
+            .and_then(|p| std::fs::symlink_metadata(p).ok())
+            .map(|m| m.last_write_time() as i64);
+        self.tree
+            .write()
+            .map_err(|_| changed())?
+            .detach(&self.path, self.id, self.is_dir, time)
+            .ok_or_else(changed)
     }
 
     fn execute(

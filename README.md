@@ -1,6 +1,20 @@
-# Atlas 0.9.0-alpha.1
+# Atlas 1.0.0-beta.1
 
 A live disk map for Windows x64, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
+
+## Windows x64 beta
+
+[Download the portable ZIP and SHA256SUMS](https://github.com/vicode360/atlas-disk/releases/tag/v1.0.0-beta.1) · [Benchmarks and test gaps](docs/beta-validation.md) · [Report a bug](https://github.com/vicode360/atlas-disk/issues/new/choose)
+
+Run the following command in the download folder. Compare the hash with the entry in `SHA256SUMS` before extracting. If they differ, discard the download.
+
+```powershell
+Get-FileHash .\Atlas-1.0.0-beta.1-windows-x64.zip -Algorithm SHA256
+```
+
+Extract the ZIP to a folder you control. The executable is unsigned. Use disposable data for removal tests. Physical HDD, Windows Narrator, a clean VM without Rust and a disabled or full Recycle Bin still need hands-on testing.
+
+![Atlas showing the folder menu on synthetic data](docs/atlas-map.png)
 
 Open **Atlas.exe** and pick a drive, choose a folder, or drop a folder onto the window. Scans are read-only. English and dark mode are the defaults. Click **EN** to switch to Portuguese or **PT** to restore English. Language and theme preferences are saved under `%LOCALAPPDATA%\Atlas`.
 
@@ -42,7 +56,7 @@ Open **Local cache settings** to keep one preview of the latest completed scan, 
 
 - **Move to Recycle Bin** uses the Windows Shell after preflight on fixed local NTFS. Atlas checks the selected identity again in the Shell callback and verifies the original handle in the bin afterward. The Windows move is path-based and cannot be atomic with that check. Avoid concurrent changes. If Windows signals a permanent fallback, Atlas vetoes it and never retries as permanent deletion.
 - Permanent removal requires a completed scan of a fixed, local NTFS volume. Atlas checks the volume GUID and serial, the file identity, type, normalized path and ancestor chain. System paths, reparse points and unverified entries are blocked.
-- Folder removal first checks the scanned subtree, then revalidates each item and removes it by its open handle, not by a second path lookup. A new, missing or unreadable entry stops processing. This is not a transaction: items removed before a failure cannot be restored by Atlas. The map refreshes after success or when you close the error message.
+- Folder removal first checks the scanned subtree, then revalidates each item and removes it by its open handle, not by a second path lookup. A new, missing or unreadable entry stops processing. This is not a transaction: items removed before a failure cannot be restored by Atlas. After success, Atlas updates the affected branch and parent totals in place, preserving zoom and other open folders. Recycling still uses disk space. After a failure or an uncertain result, check the item and press **F5** before another removal. Both actions require a completed scan.
 
 ## Reading the map
 
@@ -61,3 +75,9 @@ The default tests simulate the final action. The two ignored removal tests run o
 ## NTFS benchmark
 
 Build with `cargo build --release --locked --bin bench`. On a synthetic tree, `bench.exe <folder> --ntfs` checks the scanned identities against the [MFT enumeration](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_enum_usn_data), reads the [USN journal](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_usn_journal), refreshes affected branches and compares them with a new full scan. These read-only controls operate on the volume. The benchmark discards unrelated records, prints aggregate metrics only and never requests elevation. `ntfs=fallback` means the regular scan ran without validating the fast path. Use the [measurement protocol](docs/Atlas-0.7-protocolo-de-benchmark.md) before interpreting timings. Atlas.exe keeps the normal scanner.
+
+## Uninstall and erase local settings
+
+Close Atlas and remove its extracted folder. To also delete preferences, previews and history, open `%LOCALAPPDATA%\Atlas` in Explorer, verify the location and remove that app folder. This discards saved snapshots and leaves scanned files in place.
+
+Atlas source is [MIT licensed](LICENSE). The ZIP includes `THIRD-PARTY-NOTICES.txt` and lists dependencies in `build.json`. See [support](SUPPORT.md) and [private security reporting](SECURITY.md).

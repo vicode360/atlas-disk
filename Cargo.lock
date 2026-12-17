@@ -4,8 +4,9 @@ version = 4
 
 [[package]]
 name = "Atlas"
-version = "0.9.0-alpha.1"
+version = "1.0.0-beta.1"
 dependencies = [
+ "ahash",
  "eframe",
  "rayon",
  "rfd",

@@ -30,6 +30,12 @@ fn main() {
             arg.parse().unwrap(),
             &tree,
         );
+        if std::env::var_os("ATLAS_TIMING").is_some() {
+            eprintln!(
+                "first_bytes_us={}",
+                s.first_bytes_us.load(std::sync::atomic::Ordering::Relaxed)
+            );
+        }
         let root = tree.read().unwrap();
         println!(
             "threads={arg} time={:.3}s files={} dirs={} errors={:?} skipped={:?} bytes={}",

@@ -12,6 +12,8 @@ use removal::Target;
 mod scan;
 mod search;
 mod ui;
+#[cfg(test)]
+mod validation;
 use crate::{
     map::{path_of, tint, Action, Layer, Map},
     scan::*,
@@ -949,8 +951,8 @@ impl Atlas {
         if self.live.is_some() || self.live_manual_stale {
             let note = self.live.as_ref().map_or(
                 tr(
-                    "Live updates paused; use F5 to refresh",
-                    "Mapa ao vivo pausado; use F5",
+                    "Map may be outdated. Press F5 to refresh.",
+                    "O mapa pode estar desatualizado. Use F5.",
                 ),
                 |w| w.status.label(),
             );
@@ -1261,6 +1263,41 @@ impl Atlas {
                     "Opcional, só para esta origem NTFS local fixa. F5 sempre solicita nova leitura."));
             });
     }
+    fn retire_preview(&self) {
+        let cache = self.cache.clone();
+        if let Some(ticket) = cache.ticket() {
+            std::thread::spawn(move || cache.expire(ticket));
+        }
+    }
+
+    fn after_removal(&mut self, used: Option<u64>) {
+        self.duplicates.discard();
+        self.search.close();
+        self.retire_preview();
+        if let Some(job) = self.job.as_mut() {
+            if let Some(used) = used.filter(|_| job.drive.path.parent().is_none()) {
+                job.drive.used = used;
+                if let Some(d) = self.drives.iter_mut().find(|d| d.path == job.drive.path) {
+                    d.used = used;
+                }
+            }
+            if let Ok(tree) = job.data.read() {
+                job.map.after_removal(&tree);
+                if let Some(ls) = &mut self.list {
+                    if ls.dir != ROOT
+                        && tree.branches.get(ls.dir).is_none_or(|b| b.parent.is_none())
+                    {
+                        self.list = None;
+                    } else {
+                        ls.entries.clear();
+                        ls.order.clear();
+                        ls.rev = usize::MAX;
+                    }
+                }
+            }
+            job.sync();
+        }
+    }
     fn live_update(&mut self, ctx: &Context) {
         let (Some(job), Some(watch)) = (&mut self.job, &mut self.live) else {
             return;
@@ -1361,7 +1398,12 @@ impl Atlas {
         }
         let allow_removal = !self.live_manual_stale
             && self.live.is_none()
-            && self.job.as_ref().is_some_and(|j| j.preview.is_none());
+            && self.job.as_ref().is_some_and(|j| {
+                j.preview.is_none()
+                    && j.worker.is_none()
+                    && !j.failed
+                    && !j.stats.cancel.load(Relaxed)
+            });
         if let Some(action) = &mut self.action {
             start = None;
             let next = if escape && !matches!(action, ItemDialog::Working(..)) {
@@ -1380,21 +1422,18 @@ impl Atlas {
                         ..Default::default()
                     });
                 }
-                Next::Refresh(msg) => {
+                Next::Updated(msg, used) => {
+                    self.after_removal(used);
                     self.notice = Some((msg, Instant::now()));
-                    previous = self
-                        .job
-                        .as_ref()
-                        .and_then(|job| job.data.read().ok()?.anchor.clone());
-                    if previous.is_some() {
-                        start = self.job.as_ref().map(|j| j.drive.clone());
-                    } else {
-                        self.job = None;
-                        self.list = None;
-                        self.notice = None;
-                        self.picking = true;
-                        self.drives = drives();
-                    }
+                }
+                Next::Uncertain => {
+                    // Partial failures and external replacements are not
+                    // evidence that a particular entry can be subtracted.
+                    self.live_manual_stale = true;
+                    self.duplicates.discard();
+                    self.search.close();
+                    self.list = None;
+                    self.retire_preview();
                 }
                 Next::Replace(d) => self.action = Some(d),
                 Next::Close | Next::Keep => {}
@@ -1601,6 +1640,48 @@ mod tests {
         assert_eq!(a.job.as_ref().unwrap().map.zoom, 2.);
         assert_eq!(a.job.as_ref().unwrap().map.open.get(&2), Some(&true));
         assert_eq!(a.list.as_ref().unwrap().query, "BET");
+    }
+    #[test]
+    fn confirmed_update_keeps_scan_zoom_and_selection() {
+        let ctx = Context::default();
+        let mut a = Atlas::new(&ctx);
+        a.cache = cache::Cache::new();
+        let path = std::env::current_dir().unwrap().join("src/scan");
+        let d = a.folder(path);
+        let mut job = Job::begin(d, None, a.cache.clone());
+        job.worker
+            .take()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        job.sync();
+        let data = job.data.clone();
+        let before = job.files;
+        let start = job.start;
+        job.map.zoom = 2.5;
+        job.map.open.insert(ROOT, true);
+        let mut t = data.write().unwrap();
+        let node = t.branches[ROOT].nodes[0].clone();
+        let file = job.drive.path.join(node.name.as_ref());
+        t.detach(&file, node.identity, false, None).unwrap();
+        drop(t);
+        a.job = Some(job);
+        a.picking = false;
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(None)).unwrap();
+        a.action = Some(ItemDialog::Working(
+            rx,
+            Target::default(),
+            removal::Mode::Erase,
+        ));
+        let _ = ctx.run(RawInput::default(), |c| a.render(c));
+        let job = a.job.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&job.data, &data));
+        assert_eq!(job.start, start);
+        assert!(job.worker.is_none() && !a.picking);
+        assert_eq!(job.map.zoom, 2.5);
+        assert_eq!(job.files + 1, before);
+        assert_eq!(job.map.open.get(&ROOT), Some(&true));
     }
     #[test]
     fn startup_requires_choice() {

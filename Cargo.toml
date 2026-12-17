@@ -1,8 +1,14 @@
 [package]
 name="Atlas"
-version="0.9.0-alpha.1"
+version="1.0.0-beta.1"
+license="MIT"
+authors=["vicode360"]
+repository="https://github.com/vicode360/atlas-disk"
+description="Interactive Windows disk usage map with incremental updates and duplicate review"
+publish=false
 edition="2021"
 [dependencies]
+ahash="0.8"
 eframe={version="0.31",default-features=false,features=["default_fonts","glow","accesskit"]}
 rayon="1.12"
 rfd="0.17"

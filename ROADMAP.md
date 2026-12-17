@@ -1,5 +1,7 @@
 # Atlas · Roadmap
 
+Track [beta validation and open checks](docs/beta-validation.md). The checklists below describe the planned acceptance criteria.
+
 [Português](ROADMAP.pt-BR.md) · [Using Atlas](README.md)
 
 **17 December 2026** · Windows x64 · Rust + egui · Baseline `0.5.0` (`c900275`)

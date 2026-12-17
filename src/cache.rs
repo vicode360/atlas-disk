@@ -410,6 +410,21 @@ impl Cache {
         Ok(())
     }
 
+    // A removed path must not come back from a prior preview. Invalidate
+    // pending writes as well. A new generation belongs to a later operation.
+    pub fn expire(&self, ticket: u64) {
+        let Ok(mut s) = self.state.lock() else { return };
+        if !s.enabled || s.generation != ticket {
+            return;
+        }
+        s.generation = s.generation.wrapping_add(1);
+        if let Some(store) = s.store.as_ref() {
+            if store.clear_snapshots().is_err() {
+                s.enabled = false;
+            }
+        }
+    }
+
     pub fn clear(&self) -> io::Result<()> {
         let mut s = self.state.lock().map_err(|_| io::ErrorKind::Other)?;
         s.generation = s.generation.wrapping_add(1);

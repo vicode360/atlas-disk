@@ -4,11 +4,11 @@ If Atlas may have selected the wrong item, **stop using removal actions**. Prese
 
 ## Report privately
 
-1. If this repository shows **Security → Report a vulnerability**, use that form. Otherwise, contact the maintainer through the private channel used to grant project access. If neither is available, request a private contact without sending technical details.
+1. Use [Security → Report a vulnerability](https://github.com/vicode360/atlas-disk/security/advisories/new) when available. Otherwise, contact the maintainer through the private channel used to grant project access. If neither is available, request a private contact without sending technical details.
 2. Include the build or commit, Windows version, filesystem, action selected, expected result and observed result. Use invented names and a minimal synthetic tree. Remove usernames, actual paths, credentials and unrelated data.
 3. Do not open a public issue or PR containing the details. Coordinate disclosure with the maintainer.
 
-Atlas is pre-release. No supported-release window or response time is promised. A maintainer must verify the private reporting channel before a public beta.
+Atlas is pre-release. No supported-release window or response time is promised.
 
 ## Maintainer response
 

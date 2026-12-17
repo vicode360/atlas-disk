@@ -1,5 +1,12 @@
 # Atlas changelog
 
+## 1.0.0-beta.1
+
+- Update the map in place after confirmed recycling or permanent removal. Preserve zoom, unrelated folders and surviving hard-link allocations. Request a manual refresh after uncertain results.
+- Speed up file ID accounting and verify hard links concurrently. See the [measured results and remaining test gaps](docs/beta-validation.md).
+- Expose accessible drive and action names. Test the drive picker in both languages and themes at three DPI settings.
+- Ship an unsigned portable Windows x64 preview with a checksum, MIT license, dependency inventory and third-party notices.
+
 ## 0.9.0-alpha.1 (private preview)
 
 - Compare local folder snapshots and review verified duplicate files. History and cache are optional and store plaintext metadata locally.

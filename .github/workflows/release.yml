@@ -1,0 +1,80 @@
+name: Prepare Atlas prerelease
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Preview tag matching the Cargo version
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Require the protected main commit and a matching preview tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json -Depth 80
+          if ($LASTEXITCODE -or $project.packages.Count -ne 1 -or $project.packages[0].name -cne 'Atlas') { throw 'Unexpected project.' }
+          if ($env:TAG -cnotmatch '^v\d+\.\d+\.\d+-(alpha|beta|rc)\.\d+$' -or $env:TAG -cne "v$($project.packages[0].version)") { throw 'Tag mismatch.' }
+          $repo = "repos/$env:GITHUB_REPOSITORY"
+          $main = gh api "$repo/branches/main" | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$main.protected -or $main.commit.sha -cne $env:GITHUB_SHA) { throw 'Expected current protected main.' }
+          $prs = gh api "$repo/commits/$env:GITHUB_SHA/pulls" | ConvertFrom-Json
+          if ($LASTEXITCODE -or !($prs | Where-Object { $_.merged_at -and $_.base.ref -ceq 'main' -and $_.merge_commit_sha -ceq $env:GITHUB_SHA })) { throw 'Expected a merged PR.' }
+          $checks = gh api "$repo/commits/$env:GITHUB_SHA/check-runs" | ConvertFrom-Json
+          foreach ($name in 'Windows x64 MSVC','Windows dependency policy') {
+            $check = $checks.check_runs | Where-Object { $_.name -ceq $name -and $_.app.slug -ceq 'github-actions' } | Sort-Object id -Descending | Select-Object -First 1
+            if ($check.conclusion -cne 'success') { throw "Missing successful check for $name." }
+          }
+      - name: Build a clean preview
+        shell: pwsh
+        run: ./tools/package-preview.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'preview')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: preview
+          path: ${{ runner.temp }}/preview/
+          if-no-files-found: error
+          retention-days: 2
+  draft:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: preview
+      - name: Verify files and create a draft for manual review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          archive="Atlas-${TAG#v}-windows-x64.zip"
+          [[ "$(sha256sum "$archive")" = "$(cat SHA256SUMS)" ]]
+          unzip -p "$archive" build.json | jq -e --arg sha "$GITHUB_SHA" --arg tag "$TAG" '.commit == $sha and ("v"+.version) == $tag'
+          [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA" ]]
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then
+            echo 'Refusing to reuse a tag.'
+            exit 1
+          fi
+          gh release create "$TAG" "$archive" SHA256SUMS --draft --prerelease --target "$GITHUB_SHA" --title "Atlas ${TAG#v} for Windows x64" --notes 'Pending maintainer review of verification and release notes.'
