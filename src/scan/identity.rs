@@ -69,7 +69,7 @@ pub fn attributes(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-fn volume_path(file: &File) -> io::Result<PathBuf> {
+pub(crate) fn volume_path(file: &File) -> io::Result<PathBuf> {
     let mut buf = vec![0u16; 512];
     loop {
         // SAFETY: capacity is in UTF-16 units. The API reports the required

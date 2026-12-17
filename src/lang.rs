@@ -75,7 +75,7 @@ mod tests {
         assert_eq!(percent(1, 8), "12.5%");
         assert_eq!(files(1), "1 file");
         assert_eq!(files(2), "2 files");
-        assert!(crate::removal::recycle::unavailable().contains("Nothing was deleted"));
+        assert!(crate::removal::recycle_blocked().contains("Recycling was blocked"));
         assert_eq!(
             reason("Access denied by Windows"),
             "Access denied by Windows"
@@ -85,7 +85,7 @@ mod tests {
         assert_eq!(group(12345), "12.345");
         assert_eq!(percent(1, 8), "12,5%");
         assert_eq!(files(2), "2 arquivos");
-        assert!(crate::removal::recycle::unavailable().contains("Nada foi excluído"));
+        assert!(crate::removal::recycle_blocked().contains("Envio à Lixeira bloqueado"));
         assert_eq!(files(1), "1 arquivo");
         assert_eq!(
             reason("Access denied by Windows"),
