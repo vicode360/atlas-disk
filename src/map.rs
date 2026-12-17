@@ -196,6 +196,15 @@ fn expanded(n: &Node, depth: usize, sum: u64, open: &HashMap<usize, bool>, visib
         )
 }
 impl Map {
+    pub fn after_removal(&mut self, t: &Tree) {
+        let alive =
+            |d: &usize| *d == ROOT || t.branches.get(*d).is_some_and(|b| b.parent.is_some());
+        self.folds.retain(|d, _| alive(d));
+        self.open.retain(|d, _| alive(d));
+        self.hit = None;
+        self.hover = None;
+    }
+
     pub fn relabel(&mut self) {
         for tiles in self.layers.values_mut() {
             for t in tiles {
@@ -344,7 +353,13 @@ impl Map {
             {
                 self.collect(t, n.dir, depth + 1, n.size, keep);
             }
-            if let Some((_, mut old)) = prev.remove(&slot) {
+            if let Some((_, mut old)) = prev.remove(&slot).filter(|(_, t)| {
+                t.n.identity == n.identity && t.n.dir == n.dir && t.n.name == n.name
+            }) {
+                old.n.modified = n.modified;
+                old.n.attributes = n.attributes;
+                old.n.logical = n.logical;
+                old.n.allocated = n.allocated;
                 if old.n.size != n.size || old.n.files != n.files {
                     old.captions.take();
                     old.n.size = n.size;

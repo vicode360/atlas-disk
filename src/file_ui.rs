@@ -12,7 +12,7 @@ use std::{
 pub enum FileDialog {
     Menu { item: Target, dir: usize, at: Pos2 },
     Confirm(Target, Mode),
-    Working(mpsc::Receiver<Result<(), String>>, Target, Mode),
+    Working(mpsc::Receiver<Result<Option<u64>, String>>, Target, Mode),
     Error(Target, Mode, String),
 }
 pub enum Next {
@@ -20,7 +20,8 @@ pub enum Next {
     Close,
     Replace(FileDialog),
     List(usize),
-    Refresh(&'static str),
+    Updated(&'static str, Option<u64>),
+    Uncertain,
 }
 fn row(ui: &mut Ui, label: &str, glyph: &str, danger: bool) -> bool {
     let c = colors(ui.visuals().dark_mode);
@@ -103,7 +104,7 @@ impl FileDialog {
     }
     pub fn dismiss(&self) -> Next {
         match self {
-            Self::Error(..) => Next::Refresh(tr("Rescanning.", "Atualizando o mapa.")),
+            Self::Error(..) => Next::Uncertain,
             Self::Working(..) => Next::Keep,
             _ => Next::Close,
         }
@@ -114,7 +115,23 @@ impl FileDialog {
         let portuguese = pt();
         std::thread::spawn(move || {
             crate::lang::set(portuguese);
-            let _ = tx.send(item.apply(mode));
+            let result = item.apply(mode).map(|()| {
+                use std::os::windows::ffi::OsStrExt;
+                let root = item.path.ancestors().last()?;
+                let wide: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
+                let (mut capacity, mut free) = (0, 0);
+                // SAFETY: terminated root string, independent writable counters.
+                let ok = unsafe {
+                    windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                        wide.as_ptr(),
+                        std::ptr::null_mut(),
+                        &mut capacity,
+                        &mut free,
+                    )
+                };
+                (ok != 0).then(|| capacity.saturating_sub(free))
+            });
+            let _ = tx.send(result);
         });
         Self::Working(rx, t, mode)
     }
@@ -199,8 +216,8 @@ impl FileDialog {
                         ui.separator();
                         if !allow_removal {
                             ui.label(tr(
-                                "Stop live updates and press F5 to remove items.",
-                                "Para remover itens, desative o mapa ao vivo e pressione F5.",
+                                "Finish the scan or stop live updates and refresh with F5.",
+                                "Conclua a leitura ou pare o mapa ao vivo e atualize com F5.",
                             ));
                             return;
                         }
@@ -267,11 +284,14 @@ impl FileDialog {
             }
             Self::Confirm(..) => Next::Close,
             Self::Working(rx, t, mode) => match rx.try_recv() {
-                Ok(Ok(())) => Next::Refresh(if *mode == Mode::Trash {
-                    tr("Moved to Recycle Bin", "Item enviado à Lixeira")
-                } else {
-                    tr("Deleted permanently", "Item excluído permanentemente")
-                }),
+                Ok(Ok(used)) => Next::Updated(
+                    if *mode == Mode::Trash {
+                        tr("Moved to Recycle Bin", "Item enviado à Lixeira")
+                    } else {
+                        tr("Deleted permanently", "Item excluído permanentemente")
+                    },
+                    used,
+                ),
                 Ok(Err(msg)) => Next::Replace(Self::Error(t.clone(), *mode, msg)),
                 Err(mpsc::TryRecvError::Disconnected) => Next::Replace(Self::Error(
                     t.clone(),
@@ -320,18 +340,18 @@ impl FileDialog {
                         ui.label(why.as_str());
                         ui.label(
                             RichText::new(tr(
-                                "Closing this message will refresh the map.",
-                                "Ao fechar esta mensagem, o mapa será atualizado.",
+                                "The map may be outdated. Press F5 to rescan before removing more items.",
+                                "O mapa pode estar desatualizado. Use F5 antes de remover mais itens.",
                             ))
                             .color(c.sub),
                         );
                         ui.add_space(14.);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui
-                                .button(tr("Close and rescan", "Fechar e atualizar"))
+                                .button(tr("Close", "Fechar"))
                                 .clicked()
                             {
-                                next = Next::Refresh(tr("Rescanning…", "Atualizando o mapa…"));
+                                next = Next::Uncertain;
                             }
                         });
                     });
@@ -387,7 +407,7 @@ mod tests {
         result
     }
     #[test]
-    fn interrupted_worker_or_error_is_refreshed_on_dismissal() {
+    fn interrupted_worker_or_error_requires_explicit_refresh() {
         let ctx = Context::default();
         fonts(&ctx);
         for disconnect in [false, true] {
@@ -401,7 +421,7 @@ mod tests {
             let Next::Replace(error) = render(&ctx, &mut working, vec![]) else {
                 panic!("expected interruption report");
             };
-            assert!(matches!(error.dismiss(), Next::Refresh(_)));
+            assert!(matches!(error.dismiss(), Next::Uncertain));
         }
     }
     #[test]

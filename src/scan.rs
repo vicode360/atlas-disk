@@ -1,5 +1,7 @@
 #[path = "scan/identity.rs"]
 pub mod identity;
+#[path = "scan/patch.rs"]
+mod patch;
 use identity::{Anchor, Key};
 use rayon::prelude::*;
 use std::{
