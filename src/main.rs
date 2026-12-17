@@ -504,7 +504,15 @@ impl Atlas {
         } else {
             d
         };
-        self.job = Some(Job::begin(drive));
+        let mut next = Job::begin(drive);
+        if let Some(prev) = &self.job {
+            if prev.drive.path == next.drive.path {
+                if let Ok(tree) = prev.data.read() {
+                    next.map.remember(&prev.map, &tree);
+                }
+            }
+        }
+        self.job = Some(next);
         self.list = None;
         self.picking = false;
         ctx.request_repaint();
@@ -645,7 +653,9 @@ impl Atlas {
             &j.drive.title
         };
         fit(&p, title, folder_name, 17., true, c.ink, false);
-        let summary = if j.drive.capacity > 0 && compact {
+        let summary = if j.drive.capacity > 0 && w < 765. {
+            format!("{} livres", size(j.drive.capacity - j.drive.used))
+        } else if j.drive.capacity > 0 && compact {
             format!(
                 "{} livres de {}",
                 size(j.drive.capacity - j.drive.used),

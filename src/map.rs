@@ -79,6 +79,7 @@ pub struct Map {
     dragging: bool,
 
     pub open: HashMap<usize, bool>,
+    remembered: HashMap<u64, bool>,
     pub zoom: f32,
     offset: Vec2,
     focus: Option<(f32, Vec2)>,
@@ -121,6 +122,19 @@ impl Map {
         if closed {
             self.layers
                 .retain(|d, _| self.open.get(d) != Some(&false) || self.folds.contains_key(d));
+        }
+    }
+    // Folder indices are local to a scan. Keep only filesystem IDs when
+    // refreshing the same root so a deleted name cannot select a new folder.
+    pub fn remember(&mut self, old: &Map, t: &Tree) {
+        self.remembered.clone_from(&old.remembered);
+        for (&folder, &open) in &old.open {
+            if let Some((up, idx)) = t.branches.get(folder).and_then(|b| b.parent) {
+                let id = t.branches[up].nodes[idx].identity;
+                if id != 0 {
+                    self.remembered.insert(id, open);
+                }
+            }
         }
     }
     pub fn snapshot(&mut self, t: &Tree) {
@@ -180,6 +194,11 @@ impl Map {
         let mut left = sum;
         for (slot, n) in order {
             left = left.saturating_sub(n.size);
+            if n.dir > 0 && !self.remembered.is_empty() {
+                if let Some(open) = self.remembered.remove(&n.identity) {
+                    self.open.entry(n.dir).or_insert(open);
+                }
+            }
             if expanded(n, depth, sum, &self.open, self.layers.contains_key(&n.dir))
                 || self.folds.contains_key(&n.dir)
             {
@@ -954,6 +973,46 @@ mod tests {
         t.size = 1023;
         m.snapshot(&t);
         assert_eq!(m.layers[&ROOT][0].slot, 0);
+    }
+    #[test]
+    fn refreshed_folder_gets_its_state_by_identity() {
+        let mut t = tree();
+        t.branches[ROOT].nodes[0].identity = 222;
+        t.branches[2].parent = Some((ROOT, 0));
+        let mut old = Map::default();
+        old.open.insert(2, false);
+        let mut fresh = Map::default();
+        fresh.remember(&old, &t);
+        t.branches[ROOT].nodes[0].dir = 8;
+        fresh.snapshot(&t);
+        assert_eq!(fresh.open.get(&8), Some(&false));
+        assert!(!fresh.open.contains_key(&2));
+    }
+    #[test]
+    fn right_click_targets_a_folder_and_a_file() {
+        let ctx = Context::default();
+        fonts(&ctx);
+        let mut t = tree();
+        t.branches[ROOT].nodes[1].dir = 0;
+        let mut m = Map::default();
+        m.snapshot(&t);
+        frame(&ctx, &mut m, vec![]);
+        for (pos, d, slot) in [(pos2(320., 220.), 2, 0), (pos2(896., 398.), ROOT, 1)] {
+            frame(&ctx, &mut m, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(
+                    &ctx,
+                    &mut m,
+                    vec![Event::PointerButton {
+                        pos,
+                        button: PointerButton::Secondary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
+            assert!(matches!(m.hit.take(),Some(Action::Menu(a,b)) if (a,b)==(d,slot)));
+        }
     }
     #[test]
     fn area_tracks_bytes() {
