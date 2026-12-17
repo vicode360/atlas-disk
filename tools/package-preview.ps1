@@ -6,6 +6,7 @@ param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Use a Windows x64 MSVC host.' }
 $destination = [IO.Path]::GetFullPath($OutputDirectory, (Get-Location).Path)
+$priorFlags = $env:CARGO_ENCODED_RUSTFLAGS
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $commit = git rev-parse --verify HEAD
@@ -28,9 +29,23 @@ try {
     if ((Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath $sums)) {
         throw 'Choose an empty output directory.'
     }
+    # Rust panic locations and the PE debug directory can disclose the builder's profile.
+    $env:CARGO_ENCODED_RUSTFLAGS = @(
+        "--remap-path-prefix=$env:USERPROFILE=/build/profile"
+        "--remap-path-prefix=$((Get-Location).Path)=/atlas"
+        '-Clink-arg=/PDBALTPATH:%_PDB%'
+    ) -join [char]31
     cargo build --locked --release --target $target --bin Atlas
     if ($LASTEXITCODE) { throw 'Build failed.' }
     $exe = Join-Path $graph.target_directory "$target/release/Atlas.exe"
+    $bytes = [IO.File]::ReadAllBytes($exe)
+    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    foreach ($path in $env:USERPROFILE, (Get-Location).Path) {
+        if ($text.Contains($path,[StringComparison]::OrdinalIgnoreCase) -or
+            $text.Contains($path.Replace('\','/'),[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'A local machine path remains in the binary.'
+        }
+    }
     $dependencies = @($graph.packages | Where-Object { $_.source } |
         Select-Object name, version, license, repository | Sort-Object name,version)
     $meta = [ordered]@{
@@ -60,4 +75,7 @@ try {
     $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $zipName" | Set-Content -LiteralPath $sums -Encoding ascii
     Write-Output "$hash  $zipName"
-} finally { Pop-Location }
+} finally {
+    $env:CARGO_ENCODED_RUSTFLAGS = $priorFlags
+    Pop-Location
+}
