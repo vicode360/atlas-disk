@@ -1,4 +1,4 @@
-# Atlas 0.6.0 para Windows x64
+# Atlas 0.7.0-alpha.1 para Windows x64
 
 [Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
 
