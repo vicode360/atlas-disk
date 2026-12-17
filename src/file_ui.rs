@@ -118,7 +118,7 @@ impl FileDialog {
         });
         Self::Working(rx, t, mode)
     }
-    pub fn show(&mut self, ctx: &Context) -> Next {
+    pub fn show(&mut self, ctx: &Context, allow_removal: bool) -> Next {
         let c = colors(ctx.style().visuals.dark_mode);
         match self {
             Self::Menu { item, dir, at } => {
@@ -197,6 +197,13 @@ impl FileDialog {
                             next = Next::Close;
                         }
                         ui.separator();
+                        if !allow_removal {
+                            ui.label(tr(
+                                "Stop live updates and press F5 to remove items.",
+                                "Para remover itens, desative o mapa ao vivo e pressione F5.",
+                            ));
+                            return;
+                        }
                         if row(
                             ui,
                             tr("Recycle Bin unavailable", "Lixeira indisponível"),
@@ -220,7 +227,7 @@ impl FileDialog {
                     next
                 }
             }
-            Self::Confirm(t, mode) => {
+            Self::Confirm(t, mode) if allow_removal => {
                 if *mode == Mode::Trash {
                     let mut close = false;
                     let response = Modal::new(Id::new("recycle_unavailable"))
@@ -276,6 +283,7 @@ impl FileDialog {
                     Next::Keep
                 }
             }
+            Self::Confirm(..) => Next::Close,
             Self::Working(rx, t, mode) => match rx.try_recv() {
                 Ok(Ok(())) => Next::Refresh(if *mode == Mode::Trash {
                     tr("Moved to Recycle Bin", "Item enviado à Lixeira")
@@ -391,7 +399,7 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                result = d.show(ctx);
+                result = d.show(ctx, true);
             },
         );
         result

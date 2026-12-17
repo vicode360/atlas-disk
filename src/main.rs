@@ -2,6 +2,7 @@
 mod cache;
 mod file_ui;
 mod lang;
+mod live;
 mod map;
 mod removal;
 use file_ui::{FileDialog as ItemDialog, Next};
@@ -10,7 +11,7 @@ mod scan;
 mod search;
 mod ui;
 use crate::{
-    map::{path_of, tint, Action, Map},
+    map::{path_of, tint, Action, Layer, Map},
     scan::*,
     ui::*,
 };
@@ -587,6 +588,9 @@ struct Atlas {
     search: search::Search,
     cache: cache::Cache,
     cache_panel: bool,
+    map_panel: bool,
+    live: Option<live::Session>,
+    live_manual_stale: bool,
     cache_message: Option<&'static str>,
     action: Option<ItemDialog>,
     notice: Option<(&'static str, Instant)>,
@@ -608,6 +612,9 @@ impl Atlas {
             search: search::Search::default(),
             cache: cache::Cache::new(),
             cache_panel: false,
+            map_panel: false,
+            live: None,
+            live_manual_stale: false,
             cache_message: None,
             action: None,
             notice: None,
@@ -615,6 +622,8 @@ impl Atlas {
         }
     }
     fn start(&mut self, d: Drive, ctx: &Context, previous: Option<identity::Anchor>) {
+        self.live = None;
+        self.live_manual_stale = false;
         if self.job.is_none() {
             let monitor = ctx.input(|i| i.viewport().monitor_size.unwrap_or(vec2(1400., 900.)));
             let size = (monitor * 0.86)
@@ -644,7 +653,7 @@ impl Atlas {
         if let Some(prev) = &self.job {
             if prev.drive.path == next.drive.path {
                 if let Ok(tree) = prev.data.read() {
-                    next.map.remember(&prev.map, &tree);
+                    next.map.reconnect_view(&prev.map, &tree, self.motion);
                 }
             }
         }
@@ -722,6 +731,17 @@ impl Atlas {
         {
             self.cache_panel = !self.cache_panel;
         }
+        if !self.picking
+            && self.action.is_none()
+            && tool(
+                ui,
+                rect(right - 297., top, 36., 36.),
+                "info",
+                tr("Map layers and live updates", "Camadas e mapa ao vivo"),
+            )
+        {
+            self.map_panel = !self.map_panel;
+        }
         let mut select = false;
 
         if self.picking {
@@ -739,8 +759,14 @@ impl Atlas {
             return;
         }
         let Some(j) = &mut self.job else { return };
-        let shortcut =
-            self.action.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F));
+        let stale = self.live_manual_stale
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|w| w.status != live::Status::Watching);
+        let shortcut = self.action.is_none()
+            && !stale
+            && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F));
         if shortcut {
             self.search.close();
             if let Some(panel) = self.list.as_mut() {
@@ -782,7 +808,7 @@ impl Atlas {
             .layout_no_wrap(name.to_owned(), text, c.ink)
             .size()
             .x
-            .min(w - 618.);
+            .min(w - 655.);
         let title = rect(128., 8., width + 1., 36.);
         fit(&p, title, name, 15., true, c.ink, false);
         let sz = label(
@@ -830,6 +856,13 @@ impl Atlas {
         {
             if active {
                 j.stats.cancel.store(true, Relaxed);
+            } else if let Some(watch) = self
+                .live
+                .as_mut()
+                .filter(|w| w.status != live::Status::Unavailable)
+            {
+                watch.request_full();
+                ctx.request_repaint();
             } else {
                 *start = Some(j.drive.clone());
             }
@@ -843,6 +876,8 @@ impl Atlas {
             select = true;
         }
         if self.action.is_none()
+            && !stale
+            && j.preview.is_none()
             && tool(
                 ui,
                 rect(right - 213., 9., 38., 36.),
@@ -864,6 +899,10 @@ impl Atlas {
                 ui.disable();
                 preview.map.draw(ui, r, preview.bytes, false, false, None);
             } else {
+                if stale {
+                    ui.disable();
+                }
+                j.map.reference = j.reference;
                 j.map.draw(
                     ui,
                     r,
@@ -894,6 +933,29 @@ impl Atlas {
                     ),
                     search::reference_label(preview.saved)
                 ),
+                13.,
+                true,
+                c.ink,
+                false,
+            );
+        }
+        if self.live.is_some() || self.live_manual_stale {
+            let note = self.live.as_ref().map_or(
+                tr(
+                    "Live updates paused; use F5 to refresh",
+                    "Mapa ao vivo pausado; use F5",
+                ),
+                |w| w.status.label(),
+            );
+            let status = Rect::from_min_size(
+                pos2(r.left() + 9., r.bottom() - 38.),
+                vec2((r.width() - 18.).min(500.), 29.),
+            );
+            p.rect_filled(status, 5., c.panel);
+            fit(
+                &p,
+                status.shrink2(vec2(8., 0.)),
+                note,
                 13.,
                 true,
                 c.ink,
@@ -1058,7 +1120,7 @@ impl Atlas {
                 false,
             );
         }
-        if select {
+        if select && !stale {
             self.search.close();
             j.details = false;
             self.list = Some(Listing {
@@ -1067,7 +1129,7 @@ impl Atlas {
                 ..Default::default()
             });
         }
-        if let Some(action) = j.map.hit.take() {
+        if let Some(action) = j.map.hit.take().filter(|_| !stale && j.preview.is_none()) {
             match action {
                 Action::Pick(d, slot, modifiers) => {
                     self.search.pick_map((d, slot), modifiers);
@@ -1141,11 +1203,97 @@ impl Atlas {
                 if let Some(msg) = self.cache_message { ui.label(msg); }
             });
     }
+    fn map_controls(&mut self, ctx: &Context) {
+        let Some(job) = &mut self.job else {
+            return;
+        };
+        if !self.map_panel || self.picking {
+            return;
+        }
+        Window::new(tr("Map layers and live updates", "Camadas e mapa ao vivo"))
+            .id(Id::new("atlas_layers_live")).open(&mut self.map_panel)
+            .default_width(345.).show(ctx, |ui| {
+                ComboBox::from_id_salt("atlas_palette").selected_text(job.map.layer.label())
+                    .show_ui(ui, |ui| for layer in Layer::ALL {
+                        ui.selectable_value(&mut job.map.layer, layer, layer.label());
+                    });
+                job.map.layer.legend(ui);
+                if job.map.layer == Layer::Age {
+                    ui.label(tr("Age uses last modification relative to the analysis.", "Idade usa a última modificação em relação à análise."));
+                }
+                ui.separator();
+                let mut enabled = self.live.is_some();
+                let supported = enabled || job.worker.is_none() && live::current_anchor(&job.drive.path, &job.data).is_some();
+                if ui.add_enabled(supported, Checkbox::new(&mut enabled,
+                    tr("Watch this location", "Acompanhar esta origem"))).changed() {
+                    if enabled {
+                        if let Some(anchor) = live::current_anchor(&job.drive.path, &job.data) {
+                            self.live_manual_stale = false;
+                            self.live = Some(live::Session::start(job.drive.path.clone(), anchor, ctx));
+                            self.action = None;
+                            self.list = None;
+                            self.search.close();
+                        }
+                    } else {
+                        // A paused watcher is not evidence that the map is current.
+                        self.live_manual_stale = self.live.take().is_some();
+                        self.action = None;
+                        self.list = None;
+                        self.search.close();
+                    }
+                }
+                if let Some(watch) = &self.live { ui.label(watch.status.label()); }
+                ui.label(tr("Optional, for this fixed local NTFS location only. F5 always requests a fresh read.",
+                    "Opcional, só para esta origem NTFS local fixa. F5 sempre solicita nova leitura."));
+            });
+    }
+    fn live_update(&mut self, ctx: &Context) {
+        let (Some(job), Some(watch)) = (&mut self.job, &mut self.live) else {
+            return;
+        };
+        watch.collect();
+        if watch.status != live::Status::Watching {
+            self.list = None;
+            self.search.close();
+            if self
+                .action
+                .as_ref()
+                .is_some_and(|a| !matches!(a, ItemDialog::Working(..) | ItemDialog::Error(..)))
+            {
+                self.action = None;
+            }
+        }
+        if !self.picking && self.action.is_none() && job.worker.is_none() {
+            if let Some((tree, stats)) = watch.update(&job.data, ctx) {
+                let mut map = Map::default();
+                if let Ok(old) = job.data.read() {
+                    map.reconnect_view(&job.map, &old, self.motion);
+                }
+                job.map = map;
+                job.data = Arc::new(Shared::new(tree));
+                job.stats = stats;
+                job.reference = search::reference_time();
+                job.sync();
+                self.list = None;
+                self.search.close();
+                ctx.request_repaint();
+            }
+        }
+    }
     fn render(&mut self, ctx: &Context) {
         let c = colors(ctx.style().visuals.dark_mode);
         let mut start = None;
         let mut previous = None;
-        if self.action.is_none() && !self.picking && self.job.is_some() {
+        self.live_update(ctx);
+        if !self.live_manual_stale
+            && self
+                .live
+                .as_ref()
+                .is_none_or(|w| w.status == live::Status::Watching)
+            && self.action.is_none()
+            && !self.picking
+            && self.job.is_some()
+        {
             if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
                 self.search.open();
             }
@@ -1195,12 +1343,15 @@ impl Atlas {
                 self.list = None;
             }
         }
+        let allow_removal = !self.live_manual_stale
+            && self.live.is_none()
+            && self.job.as_ref().is_some_and(|j| j.preview.is_none());
         if let Some(action) = &mut self.action {
             start = None;
             let next = if escape && !matches!(action, ItemDialog::Working(..)) {
                 action.dismiss()
             } else {
-                action.show(ctx)
+                action.show(ctx, allow_removal)
             };
             if !matches!(next, Next::Keep) {
                 self.action = None;
@@ -1235,11 +1386,28 @@ impl Atlas {
         }
         if self.action.is_none() {
             self.cache_controls(ctx);
+            self.map_controls(ctx);
         }
         if let Some((msg, when)) = self.notice {
             file_ui::notice(ctx, msg, when);
         }
         if let Some(d) = start {
+            if previous.is_none()
+                && self
+                    .live
+                    .as_ref()
+                    .is_some_and(|w| w.status == live::Status::Unavailable)
+                && self.job.as_ref().is_some_and(|j| j.drive.path == d.path)
+            {
+                previous = self.live.as_ref().map(|w| w.anchor.clone());
+            }
+            if previous.is_none() && self.live_manual_stale {
+                previous = self
+                    .job
+                    .as_ref()
+                    .filter(|j| j.drive.path == d.path)
+                    .and_then(|j| j.data.read().ok()?.anchor.clone());
+            }
             self.start(d, ctx, previous);
         }
     }
