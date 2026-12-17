@@ -23,11 +23,13 @@ The local source tree was slightly slower. Its runs overlapped substantially (70
 
 The [Windows performance lab](https://github.com/vicode360/atlas-disk/actions/runs/50051143752) compared `643500b` with the scanner in `36cd74a` on the PR merge tree `75cabc1`. The lab alternated the order after warm-up. Median sampled peak working sets at one million entries were 161,292,288 and 159,809,536 bytes. At 100,000 they were 18,124,800 and 18,722,816 bytes. The first nonzero batch in the beta warm-ups arrived within 3 ms in each VM. A single warm-up does not measure visible latency. Local runs used Windows 11 x64, SATA SSD and a separate warm-up. To repeat the large test, run the NTFS performance lab workflow on disposable hosted runners. See the [benchmark protocol](Atlas-0.7-protocolo-de-benchmark.md).
 
+Five consecutive local CPU frame tests on 2,000 synthetic items gave p95 values of 1.239, 1.199, 0.955, 0.984 and 1.013 ms. A separate probe during benchmarking reached 4.202 ms under load, above the 4 ms target. The CPU test includes egui tessellation. GPU presentation, cold starts and first visible rectangle timing on a 100,000-entry local tree remain unverified.
+
 ## Quality checks
 
 | Area | Automated coverage | Still needed |
 | --- | --- | --- |
-| Startup | Launch the extracted desktop build with isolated settings on an SSD | Clean VM without Rust, standard user and physical HDD |
+| Startup | Launched and reopened the extracted desktop build with isolated settings, non-elevated Windows 11 on SSD and only Windows directories on PATH | Clean VM without Rust, dedicated standard user and physical HDD |
 | Scanner | Unicode, long names, empty directories, hard links, denied reads, sparse and compressed files, interrupted reads, changed root and junction rejection | More hardware, real access policies and background load |
 | UI | 700 × 470 logical points at 100%, 150% and 200%, EN/PT-BR, dark/light, focus, reduced motion and accessible button names on the drive picker. Map hit tests and keyboard shortcuts. Synthetic screenshots of search and both confirmation dialogs. | Windows Narrator, visual review across physical DPI settings and complete keyboard walkthrough |
 | File actions | Real file and folder disposal in a disposable hosted VM, external sentinels, cancellation before dispatch, stale targets, partial failure, simulated Shell refusal of recycling, stable unaffected branches and hard-link reassignment | Exercise Windows with the bin actually disabled or full in an isolated VM |
