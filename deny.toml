@@ -1,0 +1,17 @@
+# Audit the product's target, regardless of the CI host.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+ignore = []
+
+[licenses]
+allow = ["Apache-2.0", "BSL-1.0", "ISC", "MIT", "Unicode-3.0", "Zlib"]
+exceptions = [
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+]
+
+# check-dependencies.ps1 excludes the undecided Atlas first-party license only.
+# This does not skip external dependencies or grant redistribution rights.
+[licenses.private]
+ignore = true

@@ -26,7 +26,7 @@ Open **Local cache settings** to keep one preview of the latest completed scan, 
 
 ## Removal limits
 
-- **Recycle Bin is unavailable in Atlas.** Windows Shell cannot keep the confirmed object locked against substitution through its final path-based move. Atlas will not start that operation. To review and recycle an item, use File Explorer directly.
+- **Move to Recycle Bin** uses the Windows Shell after preflight on fixed local NTFS. Atlas checks the selected identity again in the Shell callback and verifies the original handle in the bin afterward. The Windows move is path-based and cannot be atomic with that check. Avoid concurrent changes. If Windows signals a permanent fallback, Atlas vetoes it and never retries as permanent deletion.
 - Permanent removal requires a completed scan of a fixed, local NTFS volume. Atlas checks the volume GUID and serial, the file identity, type, normalized path and ancestor chain. System paths, reparse points and unverified entries are blocked.
 - Folder removal first checks the scanned subtree, then revalidates each item and removes it by its open handle, not by a second path lookup. A new, missing or unreadable entry stops processing. This is not a transaction: items removed before a failure cannot be restored by Atlas. The map refreshes after success or when you close the error message.
 
@@ -42,6 +42,4 @@ Use Rust stable with the Windows x64 MSVC toolchain and Windows SDK.
     cargo test --locked --release --bin Atlas
     cargo clippy --locked --release --all-targets -- -D warnings
 
-The ordinary suite uses synthetic fixtures and a simulated commit callback. Run the ignored `disposable_windows_fixture` test only on a disposable NTFS virtual machine. It actually deletes its own test files and folder.
-
-This is a test candidate. Actual permanent-deletion acceptance on a disposable Windows NTFS virtual machine is still pending.
+The default tests simulate the final action. The two ignored removal tests run only on disposable Windows NTFS machines in CI. They recycle and permanently delete their own fixtures and check an external sentinel. See the Windows check for results.
