@@ -84,11 +84,7 @@ fn path_card(ui: &mut Ui, t: &Target) {
             });
             ui.add_space(4.);
             let kind = if t.is_dir {
-                format!(
-                    "{}   ·   {}",
-                    tr("Folder", tr("Folder", "Pasta")),
-                    files(t.count)
-                )
+                format!("{}   ·   {}", tr("Folder", "Pasta"), files(t.count))
             } else {
                 tr("File", "Arquivo").into()
             };
@@ -103,6 +99,13 @@ impl FileDialog {
             at: ctx
                 .pointer_interact_pos()
                 .unwrap_or_else(|| ctx.screen_rect().center()),
+        }
+    }
+    pub fn dismiss(&self) -> Next {
+        match self {
+            Self::Error(..) => Next::Refresh(tr("Rescanning.", "Atualizando o mapa.")),
+            Self::Working(..) => Next::Keep,
+            _ => Next::Close,
         }
     }
     fn begin(t: Target, mode: Mode) -> Self {
@@ -231,7 +234,7 @@ impl FileDialog {
                         path_card(ui,t);
                         ui.add_space(11.);
                         if t.is_dir{
-                           ui.label(tr("Includes everything in this folder, even items Atlas could not read.","A ação inclui todo o conteúdo atual da pasta, inclusive itens que o Atlas não conseguiu ler."));
+                           ui.label(tr("Includes the contents of this folder. Close apps that may change them.","Inclui o conteúdo da pasta. Feche apps que possam alterá-lo."));
                            ui.add_space(6.);
                         }
                         let warning=if erase{
@@ -309,23 +312,23 @@ impl FileDialog {
                         ui.label(why.as_str());
                         ui.label(
                             RichText::new(tr(
-                                "Rescan to check the item.",
-                                "Atualize o mapa para conferir o estado atual do item.",
+                                "Closing this message will refresh the map.",
+                                "Ao fechar esta mensagem, o mapa será atualizado.",
                             ))
                             .color(c.sub),
                         );
                         ui.add_space(14.);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button(tr("Close", "Fechar")).clicked() {
-                                next = Next::Close;
-                            }
-                            if ui.button(tr("Rescan", "Atualizar mapa")).clicked() {
+                            if ui
+                                .button(tr("Close and rescan", "Fechar e atualizar"))
+                                .clicked()
+                            {
                                 next = Next::Refresh(tr("Rescanning…", "Atualizando o mapa…"));
                             }
                         });
                     });
                 if r.should_close() {
-                    Next::Close
+                    self.dismiss()
                 } else {
                     next
                 }
@@ -376,6 +379,24 @@ mod tests {
         result
     }
     #[test]
+    fn interrupted_worker_or_error_is_refreshed_on_dismissal() {
+        let ctx = Context::default();
+        fonts(&ctx);
+        for disconnect in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            if !disconnect {
+                tx.send(Err("synthetic failure".into())).unwrap();
+            }
+            drop(tx);
+            let mut working = FileDialog::Working(rx, Target::default(), Mode::Erase);
+            assert!(matches!(working.dismiss(), Next::Keep));
+            let Next::Replace(error) = render(&ctx, &mut working, vec![]) else {
+                panic!("expected interruption report");
+            };
+            assert!(matches!(error.dismiss(), Next::Refresh(_)));
+        }
+    }
+    #[test]
     fn menu_routes_separately_and_escape_cancels_both() {
         for (dir, y, mode) in [
             (1, 200., Mode::Trash),
@@ -391,6 +412,7 @@ mod tests {
                 is_dir: dir != 0,
                 size: 1024,
                 count: 1,
+                tree: Default::default(),
             };
             let mut d = FileDialog::Menu {
                 item: t,

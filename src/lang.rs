@@ -56,6 +56,7 @@ pub fn reason(s: &str) -> &str {
         return s;
     }
     match s {
+        "Selected location changed. Choose it again." => "A origem mudou. Selecione-a novamente.",
         "Invalid filename in this folder" => "Nome de arquivo inválido nesta pasta",
         "Folder depth limit reached" => "Limite de profundidade alcançado",
         "Access denied by Windows" => "Acesso negado pelo Windows",
@@ -67,17 +68,29 @@ mod tests {
     use super::*;
     use crate::ui::{group, percent, size};
     #[test]
-    fn english_default_and_portuguese_numbers() {
+    fn english_and_brazilian_portuguese() {
         assert!(!pt());
         assert_eq!(size(1536), "1.5 KB");
         assert_eq!(group(12345), "12,345");
         assert_eq!(percent(1, 8), "12.5%");
         assert_eq!(files(1), "1 file");
+        assert_eq!(files(2), "2 files");
+        assert!(crate::removal::recycle_blocked().contains("Recycling was blocked"));
+        assert_eq!(
+            reason("Access denied by Windows"),
+            "Access denied by Windows"
+        );
         PORTUGUESE.set(true);
         assert_eq!(size(1536), "1,5 KB");
         assert_eq!(group(12345), "12.345");
         assert_eq!(percent(1, 8), "12,5%");
         assert_eq!(files(2), "2 arquivos");
+        assert!(crate::removal::recycle_blocked().contains("Envio à Lixeira bloqueado"));
+        assert_eq!(files(1), "1 arquivo");
+        assert_eq!(
+            reason("Access denied by Windows"),
+            "Acesso negado pelo Windows"
+        );
         PORTUGUESE.set(false);
     }
 }
