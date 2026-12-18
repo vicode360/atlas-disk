@@ -51,6 +51,7 @@ pub fn files(n: u64) -> String {
         }
     )
 }
+#[cfg(any(test, windows))]
 pub fn reason(s: &str) -> &str {
     if !pt() {
         return s;
@@ -75,6 +76,7 @@ mod tests {
         assert_eq!(percent(1, 8), "12.5%");
         assert_eq!(files(1), "1 file");
         assert_eq!(files(2), "2 files");
+        #[cfg(windows)]
         assert!(crate::removal::recycle_blocked().contains("Recycling was blocked"));
         assert_eq!(
             reason("Access denied by Windows"),
@@ -85,6 +87,7 @@ mod tests {
         assert_eq!(group(12345), "12.345");
         assert_eq!(percent(1, 8), "12,5%");
         assert_eq!(files(2), "2 arquivos");
+        #[cfg(windows)]
         assert!(crate::removal::recycle_blocked().contains("Envio à Lixeira bloqueado"));
         assert_eq!(files(1), "1 arquivo");
         assert_eq!(

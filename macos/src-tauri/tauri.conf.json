@@ -1,0 +1,60 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Atlas",
+  "mainBinaryName": "Atlas",
+  "version": "1.0.0-beta.3",
+  "identifier": "com.macleaner.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Atlas",
+        "width": 420,
+        "height": 540,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "shadow": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' appicon:",
+      "capabilities": [
+        "default"
+      ]
+    }
+  },
+  "plugins": {
+    "http": {
+      "scopeRedirects": true
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBMEMzODNGQUQwRTIyNzQKUldSMElnNnRQemdNU3BlTmgyYUc5UFliOS9FaHZ6WDNnZDBNTW9LQUtMVDNCQUtuR2c5Qm1UTlMK",
+      "endpoints": [
+        "https://github.com/vicode360/atlas-disk/releases/latest/download/latest-macos.json"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": false,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

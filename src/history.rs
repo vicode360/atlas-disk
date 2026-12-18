@@ -56,7 +56,14 @@ impl Snapshot {
                 let id = if let Some((p, n)) = branch.parent {
                     tree.branches.get(p)?.nodes.get(n)?.identity
                 } else {
-                    anchor.chain.last()?.id
+                    #[cfg(windows)]
+                    {
+                        anchor.chain.last()?.id
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        anchor.inode
+                    }
                 };
                 if id == 0 {
                     return None;
@@ -494,7 +501,7 @@ impl History {
                 });
                 if !self.status.is_empty() { ui.label(self.status); }
                 if self.root.is_empty() {
-                    ui.label(tr("Open a current local NTFS scan to choose a location.", "Abra uma análise atual em NTFS local para escolher a origem."));
+                    ui.label(tr("Open a current local scan to choose a location.", "Abra uma análise local atual para escolher a origem."));
                     return;
                 }
                 let rows: Vec<_> = self.snapshots.iter().filter(|s| s.root == self.root).collect();
@@ -539,7 +546,7 @@ impl History {
                 if self.items.is_empty() { ui.label(tr("No changes", "Sem mudanças")); }
                 egui::ScrollArea::vertical().max_height(350.).show_rows(ui,36.,self.items.len(),|ui,range| {
                     for row in &self.items[range] {
-                        let label = |p: &str| if p.is_empty() { rows[self.chosen[1]].display.clone() } else { p.replace('/',"\\") };
+                        let label = |p: &str| if p.is_empty() { rows[self.chosen[1]].display.clone() } else { p.replace('/',std::path::MAIN_SEPARATOR_STR) };
                         let name = match (&row.old,&row.new) {
                             (Some(a),Some(b)) if a != b => format!("{} → {}",label(a),label(b)),
                             (Some(a),_) | (_,Some(a)) => label(a),

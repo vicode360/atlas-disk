@@ -1,6 +1,9 @@
 pub use crate::lang::{decimal, files, pt, tr};
 use eframe::egui::*;
-use std::{path::PathBuf, ptr::null_mut};
+use std::path::PathBuf;
+#[cfg(windows)]
+use std::ptr::null_mut;
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::*;
 pub const INK: Color32 = rgb(20, 37, 65);
 pub const SUB: Color32 = rgb(75, 96, 125);
@@ -57,6 +60,9 @@ pub fn colors(dark: bool) -> Palette {
     }
 }
 pub fn settings_path() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    return dirs::config_dir().map(|p| p.join("com.macleaner.app").join("theme.txt"));
+    #[cfg(windows)]
     std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Atlas").join("theme.txt"))
 }
 pub fn preferred_dark() -> bool {
@@ -133,14 +139,24 @@ pub fn tool(ui: &Ui, r: Rect, glyph: &str, help: &str) -> bool {
 pub fn fonts(ctx: &Context) {
     let mut f = FontDefinitions::default();
     let mut fallback = f.families[&FontFamily::Proportional].clone();
-    if let Ok(b) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+    #[cfg(target_os = "macos")]
+    let paths = [
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ];
+    #[cfg(windows)]
+    let paths = [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\seguisb.ttf",
+    ];
+    if let Ok(b) = std::fs::read(paths[0]) {
         f.font_data
             .insert("Segoe".into(), FontData::from_owned(b).into());
         fallback.insert(0, "Segoe".into());
         f.families
             .insert(FontFamily::Proportional, fallback.clone());
     }
-    if let Ok(b) = std::fs::read(r"C:\Windows\Fonts\seguisb.ttf") {
+    if let Ok(b) = std::fs::read(paths[1]) {
         f.font_data
             .insert("Semibold".into(), FontData::from_owned(b).into());
         fallback.insert(0, "Semibold".into());
@@ -414,8 +430,10 @@ pub struct Drive {
     pub title: String,
     pub capacity: u64,
     pub used: u64,
+    #[cfg(windows)]
     pub fs: String,
 }
+#[cfg(windows)]
 pub fn drives() -> Vec<Drive> {
     let mask = unsafe { GetLogicalDrives() };
     let mut out = Vec::new();

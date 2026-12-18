@@ -1,19 +1,21 @@
 //! Read-only duplicate suggestions. Never turns a result into a removal target.
+#[cfg(windows)]
+use crate::scan::identity::Key;
 use crate::{
     map::path_of,
-    scan::{
-        identity::{Anchor, Key},
-        Shared,
-    },
+    scan::{identity::Anchor, Shared},
     ui::{size, tr},
 };
 use eframe::egui::*;
+#[cfg(any(test, windows))]
+use std::fs::OpenOptions;
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs::{File, OpenOptions},
+    fs::File,
     hash::Hasher,
     io::Read,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -21,8 +23,12 @@ use std::{
     },
     time::Duration,
 };
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::*;
 
+#[cfg(target_os = "macos")]
+const CLOUD: u32 = crate::scan::DATALESS;
+#[cfg(windows)]
 const CLOUD: u32 = FILE_ATTRIBUTE_OFFLINE
     | FILE_ATTRIBUTE_REPARSE_POINT
     | FILE_ATTRIBUTE_RECALL_ON_OPEN
@@ -37,6 +43,11 @@ struct Candidate {
     modified: i64,
 }
 impl Candidate {
+    #[cfg(target_os = "macos")]
+    fn open(&self, anchor: &Anchor) -> Option<File> {
+        crate::scan::checked_file(anchor, &self.path, self.id, self.bytes, self.modified)
+    }
+    #[cfg(windows)]
     fn open(&self, anchor: &Anchor) -> Option<File> {
         let attrs = std::fs::symlink_metadata(&self.path).ok()?;
         if attrs.file_attributes() & CLOUD != 0 || !attrs.is_file() {
@@ -356,8 +367,8 @@ impl Duplicates {
                     self.start(data.clone(), source.to_owned(), ctx);
                 }
                 if self.failed {
-                    ui.label(tr("Could not verify the current scan. Refresh the original NTFS location and try again.",
-                        "Não foi possível validar a análise atual. Atualize a origem NTFS e tente novamente."));
+                    ui.label(tr("Could not verify the current scan. Refresh the original location and try again.",
+                        "Não foi possível validar a análise atual. Atualize a origem e tente novamente."));
                 }
                 let Some(result) = &self.result else { return; };
                 ui.label(format!("{}: {} · {}: {}",
