@@ -6,6 +6,7 @@ mod containers;
 mod dev_commands;
 mod dev_projects;
 mod disk_health;
+mod map_host;
 mod orphans;
 mod rules;
 mod scanner;
@@ -60,25 +61,25 @@ struct TrayMenuLabels {
 fn tray_menu_labels(language: AppLanguage) -> TrayMenuLabels {
     match language {
         AppLanguage::En => TrayMenuLabels {
-            open: "Open Macleaner",
+            open: "Open Atlas",
             scan: "Scan Now",
             uninstaller: "App Uninstaller",
             settings: "Settings",
-            quit: "Quit Macleaner",
+            quit: "Quit Atlas",
         },
         AppLanguage::PtBr => TrayMenuLabels {
-            open: "Abrir Macleaner",
+            open: "Abrir Atlas",
             scan: "Escanear agora",
             uninstaller: "Desinstalador de Apps",
             settings: "Ajustes",
-            quit: "Sair do Macleaner",
+            quit: "Sair do Atlas",
         },
         AppLanguage::Es => TrayMenuLabels {
-            open: "Abrir Macleaner",
+            open: "Abrir Atlas",
             scan: "Escanear ahora",
             uninstaller: "Desinstalador de Apps",
             settings: "Ajustes",
-            quit: "Salir de Macleaner",
+            quit: "Salir de Atlas",
         },
     }
 }
@@ -88,6 +89,15 @@ fn build_tray_menu<M: Manager<tauri::Wry>>(
     language: AppLanguage,
 ) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let labels = tray_menu_labels(language);
+    let map = MenuItemBuilder::with_id(
+        "atlas-map",
+        match language {
+            AppLanguage::En => "Open disk map",
+            AppLanguage::PtBr => "Abrir mapa do disco",
+            AppLanguage::Es => "Abrir mapa del disco",
+        },
+    )
+    .build(manager)?;
     let open_item = MenuItemBuilder::with_id(TRAY_OPEN_MENU_ID, labels.open).build(manager)?;
     let scan_item = MenuItemBuilder::with_id(TRAY_SCAN_MENU_ID, labels.scan).build(manager)?;
     let uninstaller_item =
@@ -97,7 +107,13 @@ fn build_tray_menu<M: Manager<tauri::Wry>>(
     let quit_item = MenuItemBuilder::with_id(QUIT_MENU_ID, labels.quit).build(manager)?;
 
     MenuBuilder::new(manager)
-        .items(&[&open_item, &scan_item, &uninstaller_item, &settings_item])
+        .items(&[
+            &map,
+            &open_item,
+            &scan_item,
+            &uninstaller_item,
+            &settings_item,
+        ])
         .separator()
         .item(&quit_item)
         .build()
@@ -157,21 +173,21 @@ fn format_tray_title(health: &DiskHealth) -> String {
 #[must_use]
 fn format_tray_tooltip(health: &DiskHealth, language: AppLanguage) -> String {
     if health.total_bytes == 0 {
-        return "Macleaner".to_string();
+        return "Atlas".to_string();
     }
     let free_str = format_compact_bytes(health.finder_available_bytes);
     let total_str = format_compact_bytes(health.total_bytes);
     match language {
         AppLanguage::PtBr => format!(
-            "Macleaner — {free_str} livres de {total_str} ({}% em uso)",
+            "Atlas — {free_str} livres de {total_str} ({}% em uso)",
             health.used_percent
         ),
         AppLanguage::En => format!(
-            "Macleaner — {free_str} free of {total_str} ({}% used)",
+            "Atlas — {free_str} free of {total_str} ({}% used)",
             health.used_percent
         ),
         AppLanguage::Es => format!(
-            "Macleaner — {free_str} libres de {total_str} ({}% en uso)",
+            "Atlas — {free_str} libres de {total_str} ({}% en uso)",
             health.used_percent
         ),
     }
@@ -184,21 +200,21 @@ fn format_low_disk_notification(health: &DiskHealth, language: AppLanguage) -> (
         AppLanguage::PtBr => (
             "Espaço em disco baixo".to_string(),
             format!(
-                "{} tem apenas {free_str} ({free_pct}%) livres. Abra o Macleaner para liberar espaço.",
+                "{} tem apenas {free_str} ({free_pct}%) livres. Abra o Atlas para liberar espaço.",
                 health.volume_name
             ),
         ),
         AppLanguage::En => (
             "Low disk space".to_string(),
             format!(
-                "{} has only {free_str} ({free_pct}%) free. Open Macleaner to reclaim space.",
+                "{} has only {free_str} ({free_pct}%) free. Open Atlas to reclaim space.",
                 health.volume_name
             ),
         ),
         AppLanguage::Es => (
             "Poco espacio en disco".to_string(),
             format!(
-                "{} tiene solo {free_str} ({free_pct}%) libres. Abre Macleaner para liberar espacio.",
+                "{} tiene solo {free_str} ({free_pct}%) libres. Abre Atlas para liberar espacio.",
                 health.volume_name
             ),
         ),
@@ -317,6 +333,12 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "atlas-map" => {
+                if let Err(e) = map_host::launch(app) {
+                    log::error!("Cannot open Atlas: {e}");
+                    show_popover(app);
+                }
+            }
             TRAY_OPEN_MENU_ID => show_popover(app),
             TRAY_SCAN_MENU_ID => {
                 show_popover(app);
@@ -330,7 +352,10 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 show_popover(app);
                 let _ = app.emit("tray-action", "settings");
             }
-            QUIT_MENU_ID => app.exit(0),
+            QUIT_MENU_ID => {
+                app.state::<map_host::Host>().quit();
+                app.exit(0)
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -349,7 +374,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
     #[cfg(target_os = "macos")]
     {
-        builder = builder.icon_as_template(true);
+        builder = builder.icon_as_template(false);
     }
 
     builder.build(app)?;
@@ -374,6 +399,7 @@ pub fn run() {
     log_targets.push(Target::new(TargetKind::Stdout));
 
     tauri::Builder::default()
+        .manage(map_host::Host::default())
         .manage(PopoverState::default())
         .register_asynchronous_uri_scheme_protocol("appicon", |ctx, request, responder| {
             let icon_id = request.uri().path().trim_start_matches('/').to_string();
@@ -418,7 +444,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            None,
+            Some(vec!["--menu-only"]),
         ))
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
@@ -459,10 +485,16 @@ pub fn run() {
             let cache_dir = app.path().app_cache_dir().ok();
             let app_state = commands::AppState::new(config_path, cache_dir)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
-            log::info!("Macleaner v{} initialized", env!("CARGO_PKG_VERSION"));
+            log::info!("Atlas v{} initialized", env!("CARGO_PKG_VERSION"));
             app.manage(app_state);
 
             setup_tray(app)?;
+            if !std::env::args_os().any(|arg| arg == "--menu-only") {
+                if let Err(e) = map_host::launch(app.handle()) {
+                    log::error!("Cannot open Atlas: {e}");
+                    show_popover(app.handle());
+                }
+            }
             let _ = sync_tray_disk_status(app.handle());
 
             let monitor_handle = app.handle().clone();
@@ -489,6 +521,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            map_host::open_map,
             commands::get_app_version,
             commands::check_for_updates,
             commands::install_update,
@@ -588,7 +621,7 @@ mod tests {
         assert_eq!(format_tray_title(&apfs_healthy), "140 GB");
         assert_eq!(
             format_tray_tooltip(&apfs_healthy, AppLanguage::En),
-            "Macleaner — 140 GB free of 500 GB (72% used)"
+            "Atlas — 140 GB free of 500 GB (72% used)"
         );
 
         let apfs_low = DiskHealth {
@@ -612,25 +645,25 @@ mod tests {
     #[test]
     fn tray_menu_labels_match_supported_languages() {
         let en = tray_menu_labels(AppLanguage::En);
-        assert_eq!(en.open, "Open Macleaner");
+        assert_eq!(en.open, "Open Atlas");
         assert_eq!(en.scan, "Scan Now");
         assert_eq!(en.uninstaller, "App Uninstaller");
         assert_eq!(en.settings, "Settings");
-        assert_eq!(en.quit, "Quit Macleaner");
+        assert_eq!(en.quit, "Quit Atlas");
 
         let pt = tray_menu_labels(AppLanguage::PtBr);
-        assert_eq!(pt.open, "Abrir Macleaner");
+        assert_eq!(pt.open, "Abrir Atlas");
         assert_eq!(pt.scan, "Escanear agora");
         assert_eq!(pt.uninstaller, "Desinstalador de Apps");
         assert_eq!(pt.settings, "Ajustes");
-        assert_eq!(pt.quit, "Sair do Macleaner");
+        assert_eq!(pt.quit, "Sair do Atlas");
 
         let es = tray_menu_labels(AppLanguage::Es);
-        assert_eq!(es.open, "Abrir Macleaner");
+        assert_eq!(es.open, "Abrir Atlas");
         assert_eq!(es.scan, "Escanear ahora");
         assert_eq!(es.uninstaller, "Desinstalador de Apps");
         assert_eq!(es.settings, "Ajustes");
-        assert_eq!(es.quit, "Salir de Macleaner");
+        assert_eq!(es.quit, "Salir de Atlas");
     }
 
     #[test]

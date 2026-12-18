@@ -1055,7 +1055,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     advancedSection.append(advancedHead, advancedGroup);
 
     const footer = el("footer", "settings-footer");
-    const versionEl = el("span", "settings-version tabular", `Macleaner v${state.appVersion}`);
+    const versionEl = el("span", "settings-version tabular", `Atlas v${state.appVersion}`);
     versionEl.id = "app-version";
 
     const hasAvailableUpdate = Boolean(

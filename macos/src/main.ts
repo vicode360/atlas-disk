@@ -309,6 +309,9 @@ function setActiveTab(tab: TabId, preserveScroll = true): void {
 }
 
 function wireEvents(): void {
+  mustEl<HTMLButtonElement>("open-map").addEventListener("click", () => {
+    void invoke("open_map").catch((error) => showToast(String(error)));
+  });
   for (const btn of tabButtons) {
     btn.addEventListener("click", () => {
       const target = btn.dataset.tab as TabId | undefined;
@@ -456,7 +459,12 @@ function wireEvents(): void {
 
   void listen<string>("tray-action", (event) => {
     const action = event.payload;
-    if (action === "scan") {
+    if (action === "developer") {
+      if (!isMutating() && !state.devSubViewOpen) openDevSubView();
+      else if (state.devSubViewOpen) setActiveTab("ajustes");
+    } else if (action === "cleanup") {
+      if (!isMutating()) setActiveTab("itens");
+    } else if (action === "scan") {
       if (state.uninstallerSubViewOpen) {
         if (uninstallerPanel.isBusy() || isMutating()) {
           return;

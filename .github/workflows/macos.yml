@@ -42,6 +42,7 @@ jobs:
           key: atlas-mac-v1-${{ matrix.arch }}-${{ hashFiles('macos/src-tauri/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             atlas-mac-v1-${{ matrix.arch }}-${{ hashFiles('macos/src-tauri/Cargo.lock') }}-
+            atlas-mac-v1-${{ matrix.arch }}-
       - run: npm ci
       - run: npm run build
       - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml

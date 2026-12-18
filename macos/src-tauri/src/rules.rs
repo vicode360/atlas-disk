@@ -21,7 +21,7 @@ pub struct UserRulesStatus {
     pub error: Option<String>,
 }
 
-pub const USER_RULES_TEMPLATE: &str = r#"# Macleaner Custom Rules (user_rules.toml)
+pub const USER_RULES_TEMPLATE: &str = r#"# Atlas Custom Rules (user_rules.toml)
 # Custom [[rule]] entries are evaluated BEFORE built-in rules so you can override risk or descriptions.
 # Built-in macOS SIP and TCC protections can NEVER be removed or weakened here.
 #

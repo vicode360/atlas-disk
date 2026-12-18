@@ -50,6 +50,7 @@ const GENERIC_APP_NAMES: &[&str] = &[
     "system",
     "apple",
     "macleaner",
+    "atlas",
     "default",
     "common",
     "shared",
@@ -387,7 +388,7 @@ struct TracedLeftover {
     canonical_parent: PathBuf,
 }
 
-/// Lists user-installed non-Apple, non-Macleaner `.app` bundles with traced leftovers and sizes.
+/// Lists user-installed non-Apple, non-Atlas `.app` bundles with traced leftovers and sizes.
 #[must_use]
 pub fn list_installed_apps(engine: &RuleEngine) -> Vec<InstalledAppEntry> {
     let home_dir = engine.home_dir();
@@ -424,7 +425,7 @@ where
 ///
 /// # Errors
 /// Returns an error if the path is relative, malformed, missing, a symlink, SIP/TCC-protected,
-/// an Apple/Macleaner bundle, a container root, or outside the allowed uninstaller scope.
+/// an Apple/Atlas bundle, a container root, or outside the allowed uninstaller scope.
 pub fn validate_uninstaller_reveal_target(
     candidate: &Path,
     engine: &RuleEngine,
@@ -913,7 +914,7 @@ fn validate_uninstaller_reveal_target_in(
                 .unwrap_or_default();
             if entry_name_lower.is_empty() || is_excluded_library_entry_name(&entry_name_lower) {
                 return Err(
-                    "Apple system and Macleaner Library entries cannot be targeted.".to_string(),
+                    "Apple system and Atlas Library entries cannot be targeted.".to_string()
                 );
             }
             return Ok(canonical);
@@ -1258,7 +1259,7 @@ fn validate_app_bundle_excluding(
         return Err("Target path must be a .app bundle directory.".to_string());
     }
     if self_app_bundle.is_some_and(|self_app| paths_equal_platform(&canonical, self_app)) {
-        return Err("Apple system and Macleaner applications cannot be uninstalled.".to_string());
+        return Err("Apple system and Atlas applications cannot be uninstalled.".to_string());
     }
 
     let mut matched_root = false;
@@ -1291,7 +1292,7 @@ fn validate_app_bundle_excluding(
         return Err("Application bundle is missing a valid Contents/Info.plist.".to_string());
     };
     if is_excluded_bundle_id(metadata.bundle_id.as_deref()) {
-        return Err("Apple system and Macleaner applications cannot be uninstalled.".to_string());
+        return Err("Apple system and Atlas applications cannot be uninstalled.".to_string());
     }
 
     Ok(DiscoveredApp {
@@ -1962,10 +1963,10 @@ tcc_user_paths = ["~/Library/Mail", "~/Library/Messages", "~/Library/Safari"]
             1024,
         );
         fx.write_app(
-            "Macleaner.app",
+            "Atlas.app",
             "com.macleaner.app",
-            "Macleaner",
-            "Macleaner",
+            "Atlas",
+            "Atlas",
             "0.4.0",
             1024,
         );
@@ -2541,9 +2542,9 @@ tcc_user_paths = ["~/Library/Mail", "~/Library/Messages", "~/Library/Safari"]
         let engine = fx.engine();
 
         fx.write_app(
-            "SpoofMacleaner.app",
+            "SpoofAtlas.app",
             "com.evil.spoof",
-            "Macleaner",
+            "Atlas",
             "com.macleaner.app",
             "1.0",
             1024,
@@ -2560,7 +2561,7 @@ tcc_user_paths = ["~/Library/Mail", "~/Library/Messages", "~/Library/Safari"]
         let macleaner_cache =
             fx.write_library_dir_file("Library/Caches/com.macleaner.app", "c.bin", 256);
         let macleaner_support =
-            fx.write_library_dir_file("Library/Application Support/Macleaner", "s.bin", 256);
+            fx.write_library_dir_file("Library/Application Support/Atlas", "s.bin", 256);
         let macleaner_group = fx.write_library_dir_file(
             "Library/Group Containers/group.com.macleaner.shared",
             "g.bin",
@@ -2583,7 +2584,7 @@ tcc_user_paths = ["~/Library/Mail", "~/Library/Messages", "~/Library/Safari"]
         for app in &apps {
             assert!(
                 app.leftovers.is_empty(),
-                "spoofed app {} must never trace Apple/Macleaner entries, got: {:?}",
+                "spoofed app {} must never trace Apple/Atlas entries, got: {:?}",
                 app.name,
                 app.leftovers
             );
@@ -2607,7 +2608,7 @@ tcc_user_paths = ["~/Library/Mail", "~/Library/Messages", "~/Library/Safari"]
                 blocked.display()
             );
         }
-        assert!(!is_eligible_app_name("Macleaner"));
+        assert!(!is_eligible_app_name("Atlas"));
         assert!(!is_eligible_app_name("Apple"));
         assert!(!is_eligible_app_name("com.macleaner.app"));
         assert!(!is_eligible_app_name("com.apple.Safari"));
