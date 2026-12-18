@@ -196,6 +196,7 @@ fn expanded(n: &Node, depth: usize, sum: u64, open: &HashMap<usize, bool>, visib
         )
 }
 impl Map {
+    #[cfg(windows)]
     pub fn after_removal(&mut self, t: &Tree) {
         let alive =
             |d: &usize| *d == ROOT || t.branches.get(*d).is_some_and(|b| b.parent.is_some());

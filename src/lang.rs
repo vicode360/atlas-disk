@@ -51,6 +51,7 @@ pub fn files(n: u64) -> String {
         }
     )
 }
+#[cfg(any(test, windows))]
 pub fn reason(s: &str) -> &str {
     if !pt() {
         return s;

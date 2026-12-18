@@ -430,6 +430,7 @@ pub struct Drive {
     pub title: String,
     pub capacity: u64,
     pub used: u64,
+    #[cfg(windows)]
     pub fs: String,
 }
 #[cfg(windows)]

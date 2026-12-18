@@ -23,15 +23,38 @@ fn tools(action: &str) {
     let _ = writeln!(std::io::stdout().lock(), "{action}");
 }
 
+fn volume_space(path: &Path) -> (u64, u64) {
+    let Ok(p) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+        return (0, 0);
+    };
+    let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: p is NUL terminated, the buffer is sized for statvfs and
+    // initialized by the OS only on a successful call.
+    let v = unsafe {
+        if libc::statvfs(p.as_ptr(), info.as_mut_ptr()) != 0 {
+            return (0, 0);
+        }
+        info.assume_init()
+    };
+    let unit = v.f_frsize as u64;
+    let capacity = (v.f_blocks as u64).saturating_mul(unit);
+    (
+        capacity,
+        capacity.saturating_sub((v.f_bavail as u64).saturating_mul(unit)),
+    )
+}
+
 fn drives() -> Vec<Drive> {
     let mut out = Vec::new();
     let mut add = |p: PathBuf, title: String| {
         if let Ok(path) = p.canonicalize() {
             if path.is_dir() && !out.iter().any(|d: &Drive| d.path == path) {
+                let (capacity, used) = volume_space(&path);
                 out.push(Drive {
                     path,
                     title,
-                    ..Default::default()
+                    capacity,
+                    used,
                 });
             }
         }
@@ -337,7 +360,10 @@ impl Atlas {
                         "Move this item to the Trash?",
                         "Mover este item para a Lixeira?",
                     ));
-                    ui.label(path.display().to_string());
+                    ui.colored_label(
+                        ui::colors(ui.visuals().dark_mode).danger,
+                        path.display().to_string(),
+                    );
                     if ui.button(tr("Cancel", "Cancelar")).clicked() {
                         close = true
                     }

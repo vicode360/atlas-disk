@@ -7,11 +7,13 @@ use crate::{
     ui::{size, tr},
 };
 use eframe::egui::*;
+#[cfg(any(test, windows))]
+use std::fs::OpenOptions;
 #[cfg(windows)]
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs::{File, OpenOptions},
+    fs::File,
     hash::Hasher,
     io::Read,
     path::{Path, PathBuf},
