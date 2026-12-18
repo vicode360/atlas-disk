@@ -1,6 +1,12 @@
 # Atlas 1.0.0-beta.3
 
-A live disk map for Windows x64, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
+A live disk map for Windows and macOS, built with Rust and egui. [Roadmap to 1.0](ROADMAP.md) · [Português](README.pt-BR.md)
+
+## macOS preview
+
+[Apple Silicon and Intel builds](https://github.com/vicode360/atlas-disk/actions/workflows/macos.yml) · [Mac guide and source](macos/README.md)
+
+Atlas includes the menu bar cleanup tools from Macleaner. Click folders to open them in place, compare local snapshots, review duplicates, or switch to developer cleanup. CI disk images are ad-hoc signed and have not been notarized by Apple. The published Windows ZIP is unchanged.
 
 ## Windows x64 beta
 

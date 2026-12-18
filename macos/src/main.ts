@@ -460,10 +460,25 @@ function wireEvents(): void {
   void listen<string>("tray-action", (event) => {
     const action = event.payload;
     if (action === "developer") {
-      if (!isMutating() && !state.devSubViewOpen) openDevSubView();
-      else if (state.devSubViewOpen) setActiveTab("ajustes");
+      if (isMutating() || state.devSubViewOpen) return;
+      if (state.settingsDraft?.devToolsEnabled ?? state.aiConfig?.devToolsEnabled) {
+        openDevSubView();
+      } else {
+        setActiveTab("ajustes");
+        requestAnimationFrame(() => {
+          document.querySelector("#dev-mode-toggle")?.scrollIntoView({ block: "center" });
+          showToast({
+            en: "Enable Developer Mode to review developer tools.",
+            "pt-br": "Ative o modo desenvolvedor para revisar as ferramentas.",
+            es: "Activa el modo desarrollador para revisar las herramientas.",
+          }[state.language]);
+        });
+      }
     } else if (action === "cleanup") {
-      if (!isMutating()) setActiveTab("itens");
+      if (!isMutating()) {
+        if (!state.summary && state.uninstallerSubViewOpen) exitUninstallerSubView();
+        setActiveTab(state.summary ? "itens" : "resumo");
+      }
     } else if (action === "scan") {
       if (state.uninstallerSubViewOpen) {
         if (uninstallerPanel.isBusy() || isMutating()) {

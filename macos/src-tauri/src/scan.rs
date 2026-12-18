@@ -37,23 +37,30 @@ pub mod identity {
     use super::*;
     #[derive(Clone, PartialEq, Eq)]
     pub struct Anchor {
-        pub root: PathBuf,
+        pub base: PathBuf,
         pub device: u64,
-        pub(super) inode: u64,
+        pub(crate) inode: u64,
     }
     impl Anchor {
         pub fn capture(root: &Path) -> Option<Self> {
             let m = fs::symlink_metadata(root).ok()?;
             m.is_dir().then(|| Self {
-                root: root.to_owned(),
+                base: root.to_owned(),
                 device: m.dev(),
                 inode: m.ino(),
             })
         }
+        pub fn cache_binding(&self) -> Option<Vec<u8>> {
+            let mut bytes = Vec::from(b"macOS-v1".as_slice());
+            bytes.extend(self.device.to_le_bytes());
+            bytes.extend(self.inode.to_le_bytes());
+            bytes.extend(self.base.as_os_str().as_encoded_bytes());
+            Some(bytes)
+        }
         pub fn matches(&self, path: &Path, inode: u64) -> bool {
-            Self::capture(&self.root).as_ref() == Some(self)
-                && path.starts_with(&self.root)
-                && path != self.root
+            Self::capture(&self.base).as_ref() == Some(self)
+                && path.starts_with(&self.base)
+                && path != self.base
                 && path.canonicalize().as_deref().ok() == Some(path)
                 && fs::symlink_metadata(path)
                     .is_ok_and(|m| m.dev() == self.device && m.ino() == inode && !m.is_symlink())
@@ -121,12 +128,14 @@ pub fn scan(root: &Path, stats: &Stats, _workers: usize, out: &Shared) {
             continue;
         };
         let mut nodes = Vec::new();
+        let mut complete = true;
         for entry in entries {
             if stats.cancel.load(Relaxed) {
                 return;
             }
             let Ok((entry, m)) = entry.and_then(|e| Ok((e.file_name(), e.metadata()?))) else {
                 stats.errors.fetch_add(1, Relaxed);
+                complete = false;
                 continue;
             };
             if m.dev() != anchor.device
@@ -134,10 +143,12 @@ pub fn scan(root: &Path, stats: &Stats, _workers: usize, out: &Shared) {
                 || flags(&m) & DATALESS != 0
             {
                 stats.skipped.fetch_add(1, Relaxed);
+                complete = false;
                 continue;
             }
             let Ok(name) = entry.into_string() else {
                 stats.skipped.fetch_add(1, Relaxed);
+                complete = false;
                 continue;
             };
             let allocated = m.blocks().saturating_mul(512);
@@ -167,7 +178,7 @@ pub fn scan(root: &Path, stats: &Stats, _workers: usize, out: &Shared) {
             stats.processed.fetch_add(1, Relaxed);
         }
         tree.branches[d].nodes = nodes;
-        tree.branches[d].fully_enumerated = true;
+        tree.branches[d].fully_enumerated = complete;
     }
     // Children are always assigned a larger index than their parent.
     for d in (ROOT..tree.branches.len()).rev() {

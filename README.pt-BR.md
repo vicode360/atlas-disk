@@ -1,6 +1,12 @@
-# Atlas 1.0.0-beta.3 para Windows x64
+# Atlas 1.0.0-beta.3 para Windows e macOS
 
 [Roadmap até a 1.0](ROADMAP.pt-BR.md) · [English](README.md)
+
+## Prévia para macOS
+
+[Compilações para Apple Silicon e Intel](https://github.com/vicode360/atlas-disk/actions/workflows/macos.yml) · [Guia e código para Mac](macos/README.md)
+
+O Atlas inclui as ferramentas de limpeza do Macleaner na barra de menus. Clique em uma pasta para abrir os próximos níveis dentro do próprio bloco. Use o histórico local opcional para comparar análises. As imagens de teste têm assinatura ad hoc e ainda não foram notarizadas pela Apple. O ZIP publicado para Windows continua disponível.
 
 ## Beta para Windows x64
 

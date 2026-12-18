@@ -1,4 +1,4 @@
-# Macleaner — Design System (`DESIGN.md`)
+# Atlas menu bar — Design System (`DESIGN.md`)
 
 **Visual Direction:** *macOS 26/27 Tahoe Liquid Glass Minimalist* — Crafted for a `420×540px` macOS menu-bar popover backed by native `NSGlassEffectView` (`radius: 24.0`, `opaque: false`, `interactive: true`). Ultra-sheer optical glazing, concentric corner geometry (`24px` → `16px` → `999px`/`10px`), specular top hairlines, floating capsule navigation and CTAs, `24×24px` rounded-square icon tiles, and instant `System / Light / Dark` appearance parity.
 
@@ -26,7 +26,7 @@
 
 ## 3. Core Patterns & Craft Rules
 
-- **Minimalist Floating Header:** Borderless `.popover-toolbar` with `24×24px` brand mark + `14px` `Macleaner` title on left; circular `30×30px` glass Refresh button on right (header `#update-header-btn` stays hidden unless an update is available or installing). App version (`#app-version`) and manual "Check for Updates" live in a subtle centered Settings footer.
+- **Minimalist Floating Header:** Borderless `.popover-toolbar` with `24×24px` brand mark + `14px` `Atlas` title on left; circular `30×30px` glass Refresh button on right (header `#update-header-btn` stays hidden unless an update is available or installing). App version (`#app-version`) and manual "Check for Updates" live in a subtle centered Settings footer.
 - **Floating Pill Navigation:** `30px`-tall capsule `.segmented-control` (`padding: 3px`, `gap: 2px`) with specular-rimmed capsule `.segment-thumb` using exact-gap translation math.
 - **Zero-Boilerplate Smart Cleanup:** Pre-scan renders only the floating capsule `Scan Disk` CTA + glass profile pill (`Full`/`Fast`); scanning renders a translucent glass progress pill with spinner + live phase text; post-scan renders a compact glass summary strip (`X reclaimable`, `Clean Safe` capsule, circular `Rescan` button, profile pill).
 - **Floating Liquid Glass Confirm Bar:** `#confirm-bar` floats `12px` off the bottom/sides at `16px` radius with `blur(24px) saturate(180%)` and top specular rim, dynamically offsetting `#toast` via `--toast-bottom`.

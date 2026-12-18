@@ -1,103 +1,46 @@
-# Macleaner
+# Atlas for macOS
 
-A lightweight, native macOS menu bar utility to inspect and safely reclaim **System Data**, developer caches, and bloated application directories without permanently deleting files.
+Atlas combines the native disk map with the menu bar tools from [Macleaner 0.4.2](https://github.com/vicode360/macleaner/tree/9fac8a56ed82e6128fcbce1d66db74aa02e8793d). This directory lives in the Atlas repository. Clone the full repository to include the shared Rust sources.
 
-Built with **Tauri v2**, **Rust** (`jwalk`, `rayon`, `trash`, `window-vibrancy`), and **TypeScript + Vite**.
+## Try the preview
 
----
+[Atlas macOS builds](https://github.com/vicode360/atlas-disk/actions/workflows/macos.yml) produce separate Apple Silicon (`arm64`) and Intel (`x86_64`) disk images and SHA-256 files. Use a successful run from `main`. GitHub requires sign-in to download workflow artifacts. The images are ad-hoc signed and not Apple-notarized. Gatekeeper can prevent opening them. Building from the source tree is an alternative for testing.
 
-## Features
+Quit Macleaner before starting Atlas. The menu bar component keeps its original bundle identifier, `com.macleaner.app`, to reuse local settings and cleanup rules. The two apps should not run together. macOS may ask for permissions again.
 
-- **Native macOS Menu Bar Popover:** Runs as an accessory app (`ActivationPolicy::Accessory`, no Dock icon) with native `NSVisualEffectMaterial::Popover` vibrancy, automatic Light/Dark mode support, and auto-dismiss on focus loss.
-- **Three-Tab Workflow:**
-  - **Summary:** Live disk health telemetry, proportional storage bar, parallel scan progress, and quick access to the largest folders.
-  - **Items:** Directories sorted by size with risk filters (`Low`, `Medium`, `High`), top file extensions, concise explanations, and expandable **subfolder inspection** (e.g., separating `steamapps/common` from `steamapps/shadercache` and `appcache`).
-  - **Settings:** Runtime language switcher (**Português**, **English**, **Español**), minimum folder size threshold (MB), and AI engine configuration.
-- **Fast & Safe Scanning:**
-  - Parallel traversal with `jwalk` and `rayon` across `~/Library/Caches`, `~/Library/Application Support`, `~/Library/Developer`, `~/.cache`, and common developer targets (`.cargo/registry`, `.npm`, `.ollama/models`, `Library/pnpm/store`, `Library/Logs`).
-  - Instant deterministic classification via embedded rules (`src-tauri/rules/known.toml`).
-  - Proactive **SIP** and **TCC** path filtering; `PermissionDenied` errors are handled silently.
-- **Reversible Removal:** Never uses `rm -rf` or `remove_dir_all`. Every selected folder or subfolder is moved to the **macOS Trash** using the `trash` crate so files can always be restored.
-- **On-Scan Hybrid AI:** Runs strictly during a scan for unmapped folders using real subfolder and extension telemetry—supporting local **Ollama** (auto-detecting installed models, disabling reasoning overhead with `think: false`, and unloading from RAM via `keep_alive: 0`) or an optional HTTPS OpenAI-compatible API, with a conservative fallback when offline.
-- **Update Check:** Header **Update** button checks GitHub Releases against the installed version (`v0.1.0`) and alerts when a newer release is published.
+1. Choose your home folder, the Data volume, a mounted disk, or a folder. Start small to inspect the behavior before scanning a whole disk.
+2. Click a folder to reveal its children inside its current rectangle. Click the header to collapse it. Scroll to zoom, drag to pan, and press Esc to fit. Right-click for Finder, path, and Trash options.
+3. Search with ⌘K, or use **Large files** to review up to 1,000 of the largest files by allocation. **Duplicates** compares local files by size, hash and byte equality. It never removes matches automatically.
+4. Use the map options button for color layers, animations, and optional live refresh. A change triggers a debounced rescan of the chosen root. The map reconnects open folders by filesystem identity. This can be expensive for large disks.
+5. **History** is off by default. It keeps local, unencrypted folder metadata only when enabled. Save two scans of one location to compare their allocations. Clearing history revokes outstanding writes. No file contents are stored.
+6. Open **Cleanup**, **Developer**, **Applications** or **Settings** to bring up the menu bar panel. Developer controls are opt-in. Closing the map leaves the panel available. Use its map button to reopen Atlas and its context menu to quit.
 
----
+## Storage and cleanup
 
-## Requirements
+The map counts allocated blocks. It counts a hard-linked file once per scan, stays on the selected filesystem, skips symlinks and dataless placeholders, and reports inaccessible entries. APFS clones, snapshots, purgeable storage and protected folders can make totals differ from Finder. A block size is not a promise of reclaimable space.
 
-### Running the App
-- **macOS 12+** (Apple Silicon `aarch64` builds provided in Releases; Intel `x86_64` supported when built from source).
-- *(Optional)* **Ollama** running locally on `http://127.0.0.1:11434` with any pulled model (e.g., `ollama pull qwen3:8b` or `llama3.2:3b`), or an HTTPS OpenAI-compatible API key. Without an AI provider, Macleaner operates with local deterministic rules and conservative classification.
+The map offers confirmed Trash moves within ordinary personal folders. It checks the original volume, inode and canonical path again. Avoid changing a file or its parents during a move. The menu bar panel retains the specialized Macleaner flows for caches, developer projects, toolchains, Xcode, Docker, application leftovers, snapshots and optional AI classification. Read the action-specific confirmation. Snapshot deletion and tool-managed cleanup can be irreversible.
 
-### Building from Source
-- **macOS** with **Xcode Command Line Tools**:
-  ```bash
-  xcode-select --install
-  ```
-- **Rust** (`1.90+`) via [rustup](https://rustup.rs/):
-  ```bash
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-  ```
-- **Node.js** (`20+`) and `npm`.
+The panel supports English, Brazilian Portuguese and Spanish. The shared map supports English and Brazilian Portuguese. The optional update client expects a signed macOS feed on Atlas releases. CI previews do not publish update metadata or contain a private signing key.
 
----
+## Build on a Mac
 
-## Getting Started
+Install Xcode Command Line Tools, current stable Rust and Node.js 24. From the repository root run
 
 ```bash
-git clone https://github.com/vicode360/macleaner.git
-cd macleaner
-npm install
-```
-
-### Development
-```bash
-npm run tauri dev
-```
-The Macleaner icon appears in the macOS menu bar. Left-click to toggle the popover; right-click to quit (**Quit Macleaner**).
-
-### Production Build
-```bash
-npm run tauri build
-```
-Output bundles (`.app` and `.dmg`) are generated in `src-tauri/target/release/bundle/`.
-
-### Verification
-```bash
+cd macos
+npm ci
 npm run build
-cargo check --manifest-path src-tauri/Cargo.toml
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+npm run tauri build -- --ci --bundles app
+bash package.sh
 ```
 
----
+Use `npm run tauri dev` for development. The packaging script verifies the architecture and ad-hoc signature, creates the DMG with an Applications shortcut, verifies the image, and writes its SHA-256 checksum.
 
-## Project Structure
+## Source layout
 
-```text
-macleaner/
-├── index.html                  # Popover HTML entry (380x480)
-├── src/
-│   ├── main.ts                 # Native 3-tab UI, Lucide icons, and Tauri IPC calls
-│   ├── i18n.ts                 # Localization (PT-BR, EN, ES) and Intl formatting
-│   ├── styles.css              # Apple HIG / Aqua-inspired Light & Dark tokens
-│   └── types.ts                # 1:1 TypeScript definitions matching Rust Serde structs
-└── src-tauri/
-    ├── rules/known.toml        # Embedded macOS cleanup rules and SIP/TCC denylist
-    ├── capabilities/default.json
-    ├── tauri.conf.json
-    └── src/
-        ├── lib.rs              # Accessory policy, TrayIcon, Positioner, and Vibrancy
-        ├── rules.rs            # Embedded rule engine and SIP/TCC path protection
-        ├── scanner.rs          # Parallel jwalk + rayon scanner, sysinfo disk health, and Trash moves
-        ├── ai.rs               # Loopback Ollama / HTTPS external API client with conservative fallback
-        └── commands.rs         # Tauri IPC commands, settings persistence, and release checker
-```
-
----
-
-## Privacy & Safety Guarantees
-
-- **Zero permanent deletion:** Removal uses only `trash::delete` to move items to the macOS Trash.
-- **Metadata-only AI prompts:** Only directory names, sanitized relative paths (`~/...`), sizes, file counts, ages, and extension totals are sent—never file contents.
-- **Localhost enforcement:** Ollama endpoints are restricted to loopback HTTP (`127.0.0.1`, `localhost`, `::1`); external API endpoints require HTTPS and redact API keys in debug logs.
+- [Map workspace](src-tauri/src/workspace.rs) and [volume scanner](src-tauri/src/scan.rs) integrate macOS with the [shared renderer](../src/map.rs), [search](../src/search.rs), [duplicate engine](../src/duplicates.rs) and [history](../src/history.rs).
+- [Map host](src-tauri/src/map_host.rs) starts a second instance of the bundled executable with `--atlas-map`. Winit and the Tauri accessory each own a main thread in their own process. Inherited pipes carry a small set of fixed UI actions. The bridge does not listen on a network port.
+- [Cleanup scanner](src-tauri/src/scanner.rs), [rules](src-tauri/rules/known.toml) and the [panel](src/main.ts) retain the original cleanup logic. The full treemap reads the filesystem independently of the panel's limited subfolder previews.
+- [Product notes](PRODUCT.md) and [design notes](DESIGN.md) describe the menu bar component.

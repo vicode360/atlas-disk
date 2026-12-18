@@ -60,6 +60,7 @@ impl Drop for Work {
     }
 }
 struct Target {
+    fresh: bool,
     path: PathBuf,
     identity: u64,
     dir: usize,
@@ -68,6 +69,8 @@ struct Target {
     confirm: bool,
 }
 struct Atlas {
+    cache: crate::cache::Cache,
+    history: crate::history::History,
     drives: Vec<Drive>,
     source: Option<Drive>,
     choosing: bool,
@@ -79,6 +82,7 @@ struct Atlas {
     search: Search,
     duplicates: Duplicates,
     list: Option<usize>,
+    filter: String,
     menu: Option<Target>,
     message: String,
     large: Option<Vec<(u64, usize, usize)>>,
@@ -110,6 +114,8 @@ impl Atlas {
             .output()
             .is_ok_and(|r| r.stdout.starts_with(b"1"));
         Self {
+            cache: Default::default(),
+            history: Default::default(),
             drives: drives(),
             source: None,
             choosing: true,
@@ -121,6 +127,7 @@ impl Atlas {
             search: Search::default(),
             duplicates: Duplicates::default(),
             list: None,
+            filter: String::new(),
             menu: None,
             message: String::new(),
             large: None,
@@ -161,7 +168,13 @@ impl Atlas {
     fn start(&mut self, ctx: &Context, drive: Drive) {
         let root = drive.path.clone();
         if self.source.as_ref().is_none_or(|s| s.path != root) {
-            self.data = Arc::default();
+            self.list = None;
+            self.large = None;
+            self.duplicates = Default::default();
+            self.search.close();
+            self.history.open = false;
+            let old = std::mem::take(&mut self.data);
+            std::thread::spawn(move || drop(old));
             self.map = Map::default();
             self.source = Some(drive);
             self.watch(ctx);
@@ -199,7 +212,16 @@ impl Atlas {
             }
         }
         let Some(work) = &self.job else {
-            if self.live && self.changed.load(Relaxed) && !self.choosing && self.menu.is_none() {
+            if self.live
+                && self.changed.load(Relaxed)
+                && !self.choosing
+                && self.menu.is_none()
+                && !self.search.open
+                && self.list.is_none()
+                && self.large.is_none()
+                && !self.history.open
+                && !self.duplicates.open
+            {
                 if self.last.elapsed() > Duration::from_secs(4) {
                     self.rescan(ctx)
                 } else {
@@ -268,6 +290,7 @@ impl Atlas {
         let t = self.data.read().unwrap();
         if let Some(n) = t.branches.get(d).and_then(|b| b.nodes.get(s)) {
             self.menu = Some(Target {
+                fresh: true,
                 path: map::path_of(&t, &src.path, d).join(&*n.name),
                 identity: n.identity,
                 dir: n.dir,
@@ -374,6 +397,8 @@ impl Atlas {
         if let Some(w) = resp {
             keep = !w.response.clicked_elsewhere() || ctx.input(|i| i.pointer.secondary_clicked())
         }
+        keep |= item.fresh;
+        item.fresh = false;
         if keep && !close && !ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.menu = Some(item)
         }
@@ -392,7 +417,7 @@ impl Atlas {
         let t = self.data.read().unwrap();
         let Some(b) = t.branches.get(d) else { return };
         let large = self.large.as_ref();
-        let len = large.map_or(b.nodes.len(), Vec::len);
+
         Window::new(if large.is_some() {
             tr("Large files", "Arquivos grandes")
         } else {
@@ -415,11 +440,34 @@ impl Atlas {
                     ui.label(map::path_of(&t, &src.path, d).display().to_string());
                 }
             }
+            let field = ui.add(
+                TextEdit::singleline(&mut self.filter)
+                    .hint_text(tr("Filter names", "Filtrar nomes"))
+                    .desired_width(f32::INFINITY),
+            );
+            if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::F)) {
+                field.request_focus();
+            }
+            let query = self.filter.trim().to_lowercase();
+            let entry = |i: usize| large.map_or((d, i), |a| (a[i].1, a[i].2));
+            let count = large.map_or(b.nodes.len(), Vec::len);
+            let matches = (!query.is_empty()).then(|| {
+                (0..count)
+                    .filter(|i| {
+                        let (dir, slot) = entry(*i);
+                        t.branches[dir].nodes[slot]
+                            .name
+                            .to_lowercase()
+                            .contains(&query)
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let len = matches.as_ref().map_or(count, Vec::len);
             ScrollArea::vertical()
                 .max_height(410.)
                 .show_rows(ui, 28., len, |ui, range| {
                     for i in range {
-                        let (dir, slot) = large.map_or((d, i), |a| (a[i].1, a[i].2));
+                        let (dir, slot) = entry(matches.as_ref().map_or(i, |v| v[i]));
                         let n = &t.branches[dir].nodes[slot];
                         ui.horizontal(|ui| {
                             ui.label(ui::size(n.size));
@@ -437,6 +485,9 @@ impl Atlas {
         if !open {
             self.large = None;
             self.list = None
+        }
+        if !open || next.is_some() {
+            self.filter.clear();
         }
         if let Some(dir) = next {
             self.list = Some(dir)
@@ -501,6 +552,7 @@ impl Atlas {
             tr("Refresh or stop", "Atualizar ou parar"),
         ) {
             if self.job.take().is_some() {
+                self.changed.store(false, Relaxed);
                 self.message = tr("Stopped", "Interrompida").into()
             } else {
                 self.rescan(ctx)
@@ -568,29 +620,37 @@ impl eframe::App for Atlas {
                         self.list = None;
                         self.large = None;
                         self.duplicates.open = false;
+                        self.history.open = false;
                         self.search.close()
                     }
                     let complete = self.data.read().unwrap().complete;
                     ui.add_enabled_ui(complete, |ui| {
                         if ui.button(tr("Large files", "Arquivos grandes")).clicked() {
                             let t = self.data.read().unwrap();
-                            let mut rows = Vec::new();
+                            let mut rows = std::collections::BinaryHeap::new();
                             for (d, b) in t.branches.iter().enumerate() {
-                                for (s, n) in b.nodes.iter().enumerate() {
+                                for (slot, n) in b.nodes.iter().enumerate() {
                                     if n.dir == 0 && n.size > 0 {
-                                        rows.push((n.size, d, s))
+                                        let row = std::cmp::Reverse((n.size, d, slot));
+                                        if rows.len() < 1000 {
+                                            rows.push(row);
+                                        } else if rows.peek().is_some_and(|min| *min > row) {
+                                            rows.pop();
+                                            rows.push(row);
+                                        }
                                     }
                                 }
                             }
-                            if rows.len() > 1000 {
-                                rows.select_nth_unstable_by(1000, |a, b| b.cmp(a));
-                                rows.truncate(1000)
-                            }
-                            rows.sort_unstable_by(|a, b| b.cmp(a));
-                            self.large = Some(rows);
+                            self.filter.clear();
+                            self.large =
+                                Some(rows.into_sorted_vec().into_iter().map(|r| r.0).collect());
                             self.list = None;
                             self.choosing = false;
                             self.duplicates.open = false
+                        }
+                        if ui.button(tr("History", "Histórico")).clicked() {
+                            self.history.open = true;
+                            self.choosing = false;
                         }
                         if ui.button(tr("Duplicates", "Duplicados")).clicked() {
                             self.choosing = false;
@@ -677,6 +737,12 @@ impl eframe::App for Atlas {
         if self.choosing {
             return;
         }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::F))
+            && self.list.is_none()
+            && self.large.is_none()
+        {
+            self.list = Some(ROOT)
+        }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::K)) {
             self.search.open()
         }
@@ -695,6 +761,15 @@ impl eframe::App for Atlas {
             self.duplicates
                 .show(ctx, &self.data, &src.path, self.job.is_none());
         }
+        let anchor = self.data.read().unwrap().anchor.clone();
+        self.history.show(
+            ctx,
+            &self.cache,
+            anchor
+                .as_ref()
+                .filter(|_| self.job.is_none())
+                .map(|a| (&self.data, a, 0)),
+        );
         self.file_list(ctx);
         self.context_menu(ctx);
     }

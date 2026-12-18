@@ -3,8 +3,13 @@
 // Each event loop owns its process' main thread. The map is the same binary,
 // launched by the tray with a private stdin/stdout control channel.
 #[cfg(target_os = "macos")]
+mod cache;
+#[cfg(target_os = "macos")]
 #[path = "../../../src/duplicates.rs"]
 mod duplicates;
+#[cfg(target_os = "macos")]
+#[path = "../../../src/history.rs"]
+mod history;
 #[cfg(target_os = "macos")]
 #[path = "../../../src/lang.rs"]
 mod lang;
