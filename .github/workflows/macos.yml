@@ -2,7 +2,7 @@ name: Atlas macOS
 on:
   workflow_dispatch:
   push:
-    branches: [main, feat/atlas-macos]
+    branches: [main]
     paths: ['macos/**', 'src/**', '.github/workflows/macos.yml']
   pull_request:
     paths: ['macos/**', 'src/**', '.github/workflows/macos.yml']
@@ -11,7 +11,7 @@ permissions:
   contents: read
 concurrency:
   group: atlas-mac-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   package:
     strategy:
@@ -34,7 +34,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: rust-cache
         with:
           path: |
             ~/.cargo/registry
@@ -47,6 +48,13 @@ jobs:
       - run: npm run build
       - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
       - run: npm run tauri build -- --ci --bundles app
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            macos/src-tauri/target/release
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Package and verify disk image
         run: bash package.sh ${{ matrix.arch }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

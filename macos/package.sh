@@ -3,7 +3,7 @@ set -euo pipefail
 arch="${1:-$(uname -m)}"
 app="src-tauri/target/release/bundle/macos/Atlas.app"
 bin=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
-lipo -verify_arch "$arch" "$app/Contents/MacOS/$bin"
+lipo "$app/Contents/MacOS/$bin" -verify_arch "$arch"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 # Verify the packaged app can keep both UI event loops alive on the runner.
