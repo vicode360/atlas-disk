@@ -1,26 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  History,
-  PackageX,
-  RefreshCw,
-  ScanSearch,
-  ShieldAlert,
-  Trash2,
-  X,
-} from "lucide";
-import { showToast, updateConfirmBar } from "../confirm-bar";
-import { createSubViewHeader, el, icon, iconTile, type SubViewHeader } from "../dom";
-import {
-  formatBytes,
-  formatInt,
-  formatSnapshotAge,
-  formatSnapshotTimestamp,
-  getCopy,
-} from "../i18n";
+import { ChevronRight, RefreshCw, ScanSearch, ShieldAlert, Trash2, X } from "lucide";
+import { showToast } from "../confirm-bar";
+import { el, icon, iconWell } from "../dom";
+import { formatBytes, formatInt, getCopy } from "../i18n";
+import { animateByteValue, createProgressRing } from "../microinteractions";
 import {
   collectSafeTargets,
   dismissFdaBanner,
@@ -28,30 +11,23 @@ import {
   isScanningAny,
   sanitizeAiConfigForSave,
   state,
-  type TabId,
 } from "../state";
 import { createStorageBreakdownCard } from "../storage-bar";
-import type { RiskLevel, ScanItem, ScanProfile, StorageCategoryKey } from "../types";
-import type { UninstallerPanelController } from "../uninstaller-panel";
+import type { ScanItem, ScanProfile, StorageCategoryKey } from "../types";
 
 export interface SummaryViewDeps {
   panel: HTMLElement;
-  uninstallerMountEl: HTMLElement;
-  uninstallerPanel: UninstallerPanelController;
   onRunScan: () => Promise<void>;
   onRequestCleanSafe: (items?: ScanItem[]) => void;
-  onRefreshSnapshots: (silent: boolean) => Promise<void>;
   onSaveScanProfile: (profile: ScanProfile, notifyToast: boolean) => Promise<void>;
-  onOpenUninstaller: () => void;
-  onExitUninstaller: () => void;
   onSelectCategory: (category: StorageCategoryKey) => void;
   onViewAllItems: () => void;
   onInspectItem: (item: ScanItem) => void;
-  onSetActiveTab: (tab: TabId) => void;
+  onOpenDiskMap: () => void;
 }
 
 export interface SummaryViewController {
-  render: (skipUninstallerRender?: boolean) => void;
+  render: () => void;
   updateProgressText: (text: string) => void;
 }
 
@@ -67,35 +43,9 @@ export function createAiRefiningPill(): HTMLElement {
   return pill;
 }
 
-function createRiskIconTile(risk: RiskLevel): HTMLElement {
-  if (risk === "baixo") {
-    return iconTile(CheckCircle2, "green");
-  }
-  if (risk === "medio") {
-    return iconTile(AlertTriangle, "orange");
-  }
-  return iconTile(ShieldAlert, "red");
-}
-
 export function createSummaryView(deps: SummaryViewDeps): SummaryViewController {
-  let uninstallerHeader: SubViewHeader | null = null;
-
-  function ensureUninstallerHeader(): SubViewHeader {
-    if (!uninstallerHeader) {
-      uninstallerHeader = createSubViewHeader({
-        backBtnId: "uninstaller-back-btn",
-        titleIcon: PackageX,
-        onBack: deps.onExitUninstaller,
-        refresh: {
-          btnId: "uninstaller-refresh-btn",
-          onRefresh: () => {
-            deps.uninstallerPanel.refresh();
-          },
-        },
-      });
-    }
-    return uninstallerHeader;
-  }
+  let lastHeroAvailableBytes: number | null = null;
+  let lastReclaimableBytes: number | null = null;
 
   function buildFdaBanner(): HTMLElement {
     const copy = getCopy(state.language);
@@ -111,7 +61,7 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
     grantBtn.type = "button";
     grantBtn.addEventListener("click", () => {
       void invoke("open_full_disk_access_settings").catch((err) => {
-        showToast(getCopy(state.language).disk.fdaOpenError(String(err)));
+        showToast(getCopy(state.language).disk.fdaOpenError(String(err)), "error");
       });
     });
 
@@ -120,14 +70,14 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
     dismissBtn.type = "button";
     dismissBtn.setAttribute("aria-label", copy.disk.fdaDismissAria);
     dismissBtn.title = copy.disk.fdaDismissAria;
-    dismissBtn.append(icon(X, 12));
+    dismissBtn.append(icon(X, 13));
     dismissBtn.addEventListener("click", () => {
       dismissFdaBanner();
       render();
     });
 
     actions.append(grantBtn, dismissBtn);
-    banner.append(iconTile(ShieldAlert, "orange", 13), textEl, actions);
+    banner.append(iconWell(ShieldAlert, "warn", 14), textEl, actions);
     return banner;
   }
 
@@ -160,9 +110,16 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
       );
       head.append(statusMeta);
 
+      const heroValueEl = el("span", "storage-hero-value tabular");
+      const fromBytes = lastHeroAvailableBytes ?? finderAvailableBytes;
+      animateByteValue(heroValueEl, fromBytes, finderAvailableBytes, (b) =>
+        formatBytes(b, state.language),
+      );
+      lastHeroAvailableBytes = finderAvailableBytes;
+
       const metricRow = el("div", "storage-hero-metric");
       metricRow.append(
-        el("span", "storage-hero-value tabular", formatBytes(finderAvailableBytes, state.language)),
+        heroValueEl,
         el(
           "span",
           "storage-hero-sub tabular",
@@ -185,8 +142,9 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
       usedSeg.style.width = `${usedPct.toFixed(2)}%`;
       barTrack.append(usedSeg);
 
+      let purgeableSeg: HTMLElement | null = null;
       if (purgeablePct > 0) {
-        const purgeableSeg = el("div", "disk-bar-purgeable");
+        purgeableSeg = el("div", "disk-bar-purgeable");
         purgeableSeg.style.width = `${purgeablePct.toFixed(2)}%`;
         barTrack.append(purgeableSeg);
       }
@@ -199,8 +157,9 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
       );
       legend.append(usedLeg);
 
+      let purgeLeg: HTMLElement | null = null;
       if (purgeableBytes > 0) {
-        const purgeLeg = el("span", "disk-legend-item");
+        purgeLeg = el("span", "disk-legend-item");
         purgeLeg.append(
           el("span", "legend-dot is-purgeable"),
           document.createTextNode(
@@ -216,6 +175,15 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
         document.createTextNode(`${copy.disk.free} ${formatBytes(availableBytes, state.language)}`),
       );
       legend.append(freeLeg);
+
+      // Subtle interactive coupling between APFS bar segments and legend readout
+      usedSeg.addEventListener("pointerenter", () => usedLeg.classList.add("is-emphasized"));
+      usedSeg.addEventListener("pointerleave", () => usedLeg.classList.remove("is-emphasized"));
+      if (purgeableSeg && purgeLeg) {
+        const legRef = purgeLeg;
+        purgeableSeg.addEventListener("pointerenter", () => legRef.classList.add("is-emphasized"));
+        purgeableSeg.addEventListener("pointerleave", () => legRef.classList.remove("is-emphasized"));
+      }
 
       hero.append(head, metricRow, barTrack, legend);
     } else {
@@ -259,14 +227,13 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
   function buildSmartCleanupSection(): HTMLElement {
     const copy = getCopy(state.language);
 
-    // State 2: During scan — clean translucent glass progress pill
     if (state.scanning) {
       const progressPill = el("div", "scan-progress-pill");
       progressPill.setAttribute("role", "status");
       progressPill.setAttribute("aria-live", "polite");
 
-      const spinner = el("span", "scan-progress-spinner");
-      spinner.append(icon(RefreshCw, 14));
+      const ringWrap = el("span", "scan-progress-spinner");
+      ringWrap.append(createProgressRing(16));
 
       const phaseText = el(
         "span",
@@ -275,11 +242,10 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
       );
       phaseText.id = "scan-progress-desc";
 
-      progressPill.append(spinner, phaseText);
+      progressPill.append(ringWrap, phaseText);
       return progressPill;
     }
 
-    // State 1: Before scan — zero boilerplate, single floating action row
     if (!state.summary) {
       const actionRow = el("div", "hero-action-row");
 
@@ -295,18 +261,19 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
       return actionRow;
     }
 
-    // State 3: After scan — crisp translucent glass summary strip
     const strip = el("section", "inset-group cleanup-summary-strip");
 
     const topRow = el("div", "cleanup-strip-head");
     const metricGroup = el("div", "cleanup-strip-metrics");
-    metricGroup.append(
-      el(
-        "span",
-        "cleanup-total tabular",
-        copy.summary.reclaimableLabel(formatBytes(state.summary.totalBytes, state.language)),
-      ),
+
+    const totalEl = el("span", "cleanup-total tabular");
+    const fromReclaim = lastReclaimableBytes ?? state.summary.totalBytes;
+    animateByteValue(totalEl, fromReclaim, state.summary.totalBytes, (b) =>
+      copy.summary.reclaimableLabel(formatBytes(b, state.language)),
     );
+    lastReclaimableBytes = state.summary.totalBytes;
+    metricGroup.append(totalEl);
+
     const metaParts: string[] = [];
     if (state.summary.safeBytes > 0) {
       metaParts.push(copy.summary.safeLabel(formatBytes(state.summary.safeBytes, state.language)));
@@ -364,167 +331,6 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
     return strip;
   }
 
-  function buildUtilitiesSection(): HTMLElement {
-    const copy = getCopy(state.language);
-    const section = el("section", "settings-section");
-
-    const sectionHead = el("div", "section-header-row");
-    sectionHead.append(el("h2", "section-label", copy.summary.utilities));
-    section.append(sectionHead);
-
-    const group = el("div", "inset-group");
-
-    // 1. App Uninstaller Row
-    const uninstallerRow = el("button", "group-row is-interactive has-tile");
-    uninstallerRow.id = "open-uninstaller-btn";
-    uninstallerRow.type = "button";
-
-    const uninstallerMain = el("span", "group-row-main");
-    uninstallerMain.append(
-      el("span", "group-row-title", copy.summary.uninstallerTitle),
-      el("span", "group-row-sub", copy.summary.uninstallerSubtitle),
-    );
-
-    const uninstallerTrailing = el("span", "group-row-trailing");
-    uninstallerTrailing.append(el("kbd", "shortcut-chip", "⌘U"));
-    const uChev = el("span", "row-chevron");
-    uChev.append(icon(ChevronRight, 13));
-    uninstallerTrailing.append(uChev);
-
-    uninstallerRow.append(iconTile(PackageX, "orange"), uninstallerMain, uninstallerTrailing);
-    uninstallerRow.addEventListener("click", () => {
-      deps.onOpenUninstaller();
-    });
-    group.append(uninstallerRow);
-
-    // 2. APFS Snapshots Row
-    const snapRow = el("div", "group-row has-tile snapshot-header-row");
-    const snapMain = el("div", "group-row-main");
-
-    let snapSubText: string;
-    if (!state.snapshotsLoaded && state.loadingSnapshots) {
-      snapSubText = copy.snapshots.loading;
-    } else if (!state.snapshotsSupported) {
-      snapSubText = state.snapshotsNote ?? copy.snapshots.unsupported;
-    } else if (state.snapshots.length === 0) {
-      snapSubText = copy.snapshots.empty;
-    } else {
-      snapSubText = copy.snapshots.summaryLine(state.snapshots.length);
-    }
-
-    snapMain.append(
-      el("span", "group-row-title", copy.snapshots.title),
-      el("span", "group-row-sub", snapSubText),
-    );
-
-    const snapTrailing = el("div", "group-row-trailing snapshot-head-actions");
-    if (state.snapshotsLoaded && state.snapshotsSupported) {
-      const count = state.snapshots.length;
-      const pillClass =
-        count > 0 ? "snapshot-count-pill has-items tabular" : "snapshot-count-pill tabular";
-      snapTrailing.append(el("span", pillClass, formatInt(count, state.language)));
-    }
-
-    const refreshBtn = el("button", "btn btn-ghost btn-icon-xs");
-    refreshBtn.type = "button";
-    refreshBtn.disabled = state.loadingSnapshots || state.deletingSnapshots;
-    refreshBtn.classList.toggle("is-spinning", state.loadingSnapshots);
-    refreshBtn.setAttribute("aria-label", copy.snapshots.refreshAria);
-    refreshBtn.title = copy.snapshots.refreshAria;
-    refreshBtn.append(icon(RefreshCw, 11));
-    refreshBtn.addEventListener("click", () => {
-      void deps.onRefreshSnapshots(false);
-    });
-    snapTrailing.append(refreshBtn);
-
-    if (state.snapshotsSupported && state.snapshots.length > 0) {
-      const toggleBtn = el("button", "btn btn-ghost btn-xs");
-      toggleBtn.type = "button";
-      toggleBtn.dataset.focusId = "snapshots-toggle";
-      toggleBtn.setAttribute("aria-expanded", String(state.snapshotsExpanded));
-      toggleBtn.append(
-        icon(state.snapshotsExpanded ? ChevronDown : ChevronRight, 11),
-        document.createTextNode(state.snapshotsExpanded ? copy.snapshots.hide : copy.snapshots.show),
-      );
-      toggleBtn.addEventListener("click", () => {
-        state.snapshotsExpanded = !state.snapshotsExpanded;
-        render();
-      });
-      snapTrailing.append(toggleBtn);
-    }
-
-    snapRow.append(iconTile(History, "purple"), snapMain, snapTrailing);
-    group.append(snapRow);
-
-    if (state.snapshotsSupported && state.snapshots.length > 0 && state.snapshotsExpanded) {
-      const drawer = el("div", "group-row snapshots-drawer");
-      drawer.append(el("p", "muted", copy.snapshots.hint));
-
-      const list = el("div", "snapshots-list");
-      for (const snap of state.snapshots) {
-        const row = el("div", "snapshot-row");
-        const info = el("div", "snapshot-info");
-        const formattedDate = formatSnapshotTimestamp(snap.timestampIso, state.language);
-        const age = formatSnapshotAge(snap.timestampIso, state.language);
-
-        const dateEl = el("span", "snapshot-date tabular", formattedDate);
-        dateEl.title = snap.id;
-        info.append(dateEl);
-        if (age) {
-          info.append(el("span", "snapshot-meta", `${age} · ${snap.volume}`));
-        }
-
-        const delBtn = el("button", "btn btn-ghost btn-xs");
-        delBtn.type = "button";
-        delBtn.disabled = isMutating() || isScanningAny();
-        delBtn.append(icon(Trash2, 11), document.createTextNode(copy.snapshots.remove));
-        delBtn.addEventListener("click", () => {
-          state.pendingConfirm = {
-            kind: "snapshot",
-            originTab: "resumo",
-            isPermanent: true,
-            dateTokens: [snap.dateToken],
-            getLabel: () =>
-              getCopy(state.language).snapshots.confirmSingle(
-                formatSnapshotTimestamp(snap.timestampIso, state.language),
-              ),
-          };
-          updateConfirmBar();
-        });
-
-        row.append(info, delBtn);
-        list.append(row);
-      }
-      drawer.append(list);
-
-      if (state.snapshots.length > 1) {
-        const footerRow = el("div", "snapshot-footer");
-        const clearAllBtn = el("button", "btn btn-secondary btn-xs");
-        clearAllBtn.type = "button";
-        clearAllBtn.disabled = isMutating() || isScanningAny();
-        clearAllBtn.append(icon(Trash2, 11), document.createTextNode(copy.snapshots.clearAll));
-        clearAllBtn.addEventListener("click", () => {
-          const tokens = state.snapshots.map((snap) => snap.dateToken);
-          state.pendingConfirm = {
-            kind: "snapshot",
-            originTab: "resumo",
-            isPermanent: true,
-            dateTokens: tokens,
-            getLabel: () => getCopy(state.language).snapshots.confirmAll(tokens.length),
-          };
-          updateConfirmBar();
-        });
-        footerRow.append(clearAllBtn);
-        drawer.append(footerRow);
-      }
-
-      group.append(drawer);
-    }
-
-    section.append(group);
-    return section;
-  }
-
   function buildCulpritsSection(): HTMLElement | null {
     if (!state.summary || state.summary.items.length === 0) {
       return null;
@@ -543,9 +349,12 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
 
     const group = el("div", "inset-group villains-list");
     for (const item of state.summary.items.slice(0, 4)) {
-      const row = el("button", "group-row is-interactive has-tile villain-row");
+      const row = el("button", "group-row is-interactive villain-row");
       row.type = "button";
-      row.title = item.path;
+      row.title = `${item.name} — ${copy.risk[item.risk]} (${item.path})`;
+
+      const riskDot = el("span", `risk-dot risk-${item.risk}`);
+      riskDot.setAttribute("aria-hidden", "true");
 
       const main = el("span", "group-row-main");
       main.append(
@@ -554,12 +363,14 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
       );
 
       const trailing = el("span", "group-row-trailing");
-      trailing.append(el("span", "group-row-value tabular", formatBytes(item.sizeBytes, state.language)));
+      trailing.append(
+        el("span", "group-row-value tabular mono-val", formatBytes(item.sizeBytes, state.language)),
+      );
       const chev = el("span", "row-chevron");
       chev.append(icon(ChevronRight, 13));
       trailing.append(chev);
 
-      row.append(createRiskIconTile(item.risk), main, trailing);
+      row.append(riskDot, main, trailing);
       row.addEventListener("click", () => {
         deps.onInspectItem(item);
       });
@@ -570,40 +381,13 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
     return section;
   }
 
-  function render(skipUninstallerRender = false): void {
-    const copy = getCopy(state.language);
-
-    if (state.uninstallerSubViewOpen) {
-      deps.panel.classList.add("is-uninstaller-subview");
-      const subHeader = ensureUninstallerHeader();
-      subHeader.update({
-        backText: copy.summary.backToSummary,
-        backDisabled: deps.uninstallerPanel.isBusy() || isMutating(),
-        titleText: copy.uninstaller.title,
-        refreshAria: copy.uninstaller.refreshAria,
-        refreshDisabled:
-          deps.uninstallerPanel.isLoading() || deps.uninstallerPanel.isBusy() || isMutating(),
-        refreshSpinning: deps.uninstallerPanel.isLoading(),
-      });
-      if (
-        deps.uninstallerMountEl.parentElement !== deps.panel ||
-        subHeader.header.parentElement !== deps.panel
-      ) {
-        deps.panel.replaceChildren(subHeader.header, deps.uninstallerMountEl);
-      }
-      if (!skipUninstallerRender) {
-        deps.uninstallerPanel.render();
-      }
-      return;
-    }
-
+  function render(): void {
     const activeEl = document.activeElement;
     const focusedId =
       activeEl instanceof HTMLElement && deps.panel.contains(activeEl)
         ? (activeEl.dataset.focusId ?? null)
         : null;
     const prevScroll = deps.panel.scrollTop;
-    deps.panel.classList.remove("is-uninstaller-subview");
     deps.panel.replaceChildren();
 
     if (state.fdaGranted === false && !state.fdaDismissed) {
@@ -619,13 +403,12 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
         onSelectCategory: (category) => {
           deps.onSelectCategory(category);
         },
+        onOpenDiskMap: deps.onOpenDiskMap,
       });
       if (breakdownCard) {
         deps.panel.append(breakdownCard);
       }
     }
-
-    deps.panel.append(buildUtilitiesSection());
 
     const culprits = buildCulpritsSection();
     if (culprits) {
@@ -642,7 +425,7 @@ export function createSummaryView(deps: SummaryViewDeps): SummaryViewController 
   }
 
   function updateProgressText(text: string): void {
-    if (state.activeTab === "resumo" && !state.uninstallerSubViewOpen) {
+    if (state.activeTab === "resumo") {
       const descEl = document.getElementById("scan-progress-desc");
       if (descEl) {
         descEl.textContent = text;

@@ -28,21 +28,29 @@ fn row(ui: &mut Ui, label: &str, glyph: &str, danger: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::click());
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     let selected = resp.hovered() || resp.has_focus();
+    let hover_t = ui.ctx().animate_bool_with_time(
+        resp.id.with("row_hover"),
+        selected,
+        ui.style().animation_time.min(0.11),
+    );
     let fg = if danger { c.danger } else { c.ink };
-    if selected {
-        ui.painter().rect_filled(
-            r,
-            5.,
-            if danger {
-                if c.dark {
-                    rgb(71, 36, 48)
-                } else {
-                    rgb(254, 227, 228)
-                }
+    if hover_t > 0.01 {
+        let base_bg = if danger {
+            if c.dark {
+                rgb(68, 30, 38)
             } else {
-                c.hover
-            },
+                rgb(254, 226, 226)
+            }
+        } else {
+            c.hover
+        };
+        let fill = Color32::from_rgba_unmultiplied(
+            base_bg.r(),
+            base_bg.g(),
+            base_bg.b(),
+            (base_bg.a() as f32 * hover_t) as u8,
         );
+        ui.painter().rect_filled(r, 6., fill);
     }
     icon(
         ui.painter(),
@@ -58,12 +66,13 @@ fn label_text(p: &Painter, at: Pos2, title: &str, col: Color32) {
 }
 fn button_for(ui: &mut Ui, title: &str, danger: bool) -> bool {
     let c = colors(ui.visuals().dark_mode);
-    let fill = if danger { rgb(182, 44, 61) } else { c.accent };
+    let fill = if danger { rgb(220, 38, 38) } else { c.accent };
     ui.add(
-        Button::new(RichText::new(title).color(WHITE).font(font(14., true)))
-            .min_size(vec2(122., 36.))
+        Button::new(RichText::new(title).color(WHITE).font(font(13.5, true)))
+            .min_size(vec2(124., 36.))
             .fill(fill)
-            .corner_radius(6.),
+            .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(32)))
+            .corner_radius(8.),
     )
     .on_hover_cursor(CursorIcon::PointingHand)
     .clicked()
@@ -71,8 +80,9 @@ fn button_for(ui: &mut Ui, title: &str, danger: bool) -> bool {
 fn path_card(ui: &mut Ui, t: &Target) {
     let c = colors(ui.visuals().dark_mode);
     Frame::NONE
-        .fill(c.paper)
-        .corner_radius(7.)
+        .fill(c.raised)
+        .stroke(Stroke::new(1.0_f32, c.line))
+        .corner_radius(8.)
         .inner_margin(12)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());

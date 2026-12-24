@@ -25,11 +25,8 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   background: var(--glass-surface);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border: 0.5px solid var(--glass-border);
+  border: 1px solid var(--glass-border);
   border-radius: var(--r-group);
-  box-shadow: inset 0 0.5px 0 var(--glass-specular-top);
 }
 
 .uninstaller-row {
@@ -311,8 +308,8 @@
 }
 
 .uninstaller-error-dismiss {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
 }
 

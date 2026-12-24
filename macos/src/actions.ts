@@ -32,6 +32,7 @@ export interface AppActionsHooks {
   renderActiveTab: () => void;
   renderSummary: () => void;
   renderItems: () => void;
+  renderTools: () => void;
   updateScanProgress: (text: string) => void;
 }
 
@@ -72,7 +73,7 @@ export function createAppActions(hooks: AppActionsHooks): AppActions {
       const granted = await invoke<boolean>("check_full_disk_access");
       const changed = state.fdaGranted !== granted;
       state.fdaGranted = granted;
-      if (changed && state.activeTab === "resumo" && !state.uninstallerSubViewOpen) {
+      if (changed && state.activeTab === "resumo") {
         hooks.renderSummary();
       }
     } catch {
@@ -88,10 +89,12 @@ export function createAppActions(hooks: AppActionsHooks): AppActions {
     await refreshDiskHealth();
     syncAtmosphere();
     updateChrome();
-    if (state.activeTab === "resumo" && !state.uninstallerSubViewOpen) {
+    if (state.activeTab === "resumo") {
       hooks.renderSummary();
     } else if (state.activeTab === "itens") {
       hooks.renderItems();
+    } else if (state.activeTab === "tools") {
+      hooks.renderTools();
     }
   }
 
@@ -130,8 +133,8 @@ export function createAppActions(hooks: AppActionsHooks): AppActions {
       return;
     }
     state.loadingSnapshots = true;
-    if (!initialDeferred && state.activeTab === "resumo" && !state.uninstallerSubViewOpen) {
-      hooks.renderSummary();
+    if (!initialDeferred && state.activeTab === "tools" && state.activeToolsSubTab === "snapshots") {
+      hooks.renderTools();
     }
 
     try {
@@ -151,8 +154,8 @@ export function createAppActions(hooks: AppActionsHooks): AppActions {
       }
     } finally {
       state.loadingSnapshots = false;
-      if (state.activeTab === "resumo" && !state.uninstallerSubViewOpen) {
-        hooks.renderSummary();
+      if (state.activeTab === "tools" && state.activeToolsSubTab === "snapshots") {
+        hooks.renderTools();
       }
     }
   }

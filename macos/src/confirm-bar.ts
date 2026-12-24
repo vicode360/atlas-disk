@@ -5,21 +5,28 @@ import {
   HardDrive,
   RefreshCw,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
+  Wrench,
 } from "lucide";
 import { el, icon, mustEl } from "./dom";
 import { formatInt, getCopy } from "./i18n";
+import { attachHoldToConfirm, type HoldToConfirmHandle } from "./microinteractions";
 import { getBusyHooks, isMutating, isScanningAny, state, type TabId } from "./state";
 
 const TAB_INDEX: Record<TabId, number> = {
   resumo: 0,
   itens: 1,
-  ajustes: 2,
+  tools: 2,
+  ajustes: 3,
 };
 
+const MAX_TOASTS = 3;
+
+export type ToastTone = "default" | "success" | "warn" | "error";
+
 interface ChromeNodes {
-  brandIconSlot: HTMLElement;
+  openMapBtn: HTMLButtonElement;
+  openMapLabel: HTMLElement;
   updateHeaderBtn: HTMLButtonElement;
   updateLabel: Text;
   rescanIconBtn: HTMLButtonElement;
@@ -29,36 +36,43 @@ interface ChromeNodes {
   tabItensBtn: HTMLButtonElement;
   tabItensLabel: HTMLElement;
   tabItensCount: HTMLElement;
+  tabToolsBtn: HTMLButtonElement;
+  tabToolsLabel: HTMLElement;
   tabAjustesBtn: HTMLButtonElement;
   tabAjustesLabel: HTMLElement;
   confirmBar: HTMLElement;
   confirmPermanentBadge: HTMLElement;
   confirmPermanentText: Text;
   confirmMessage: HTMLElement;
+  confirmHoldHint: HTMLElement;
   confirmCancelBtn: HTMLButtonElement;
   confirmAcceptBtn: HTMLButtonElement;
+  confirmAcceptContent: HTMLElement;
   confirmAcceptLabel: Text;
   confirmAcceptMode: "trash" | "permanent";
-  toastEl: HTMLElement;
+  holdHandle: HoldToConfirmHandle;
+  toastStack: HTMLElement;
 }
 
 let chromeNodes: ChromeNodes | null = null;
-let toastTimer: number | undefined;
 let confirmReturnFocusEl: HTMLElement | null = null;
+let confirmExecuteHandler: (() => void) | null = null;
+
+export function registerConfirmExecutor(handler: () => void): void {
+  confirmExecuteHandler = handler;
+}
 
 function ensureChromeNodes(): ChromeNodes {
   if (chromeNodes) {
     return chromeNodes;
   }
 
-  const brandIconSlot = mustEl<HTMLElement>("brand-icon-slot");
-  if (brandIconSlot.childElementCount === 0) {
-    brandIconSlot.append(icon(Sparkles, 14));
-  }
+  const openMapBtn = mustEl<HTMLButtonElement>("open-map");
+  const openMapLabel = mustEl<HTMLElement>("open-map-label");
 
   const updateHeaderBtn = mustEl<HTMLButtonElement>("update-header-btn");
   const updateLabel = document.createTextNode("");
-  updateHeaderBtn.replaceChildren(icon(ArrowUpCircle, 12), updateLabel);
+  updateHeaderBtn.replaceChildren(icon(ArrowUpCircle, 13), updateLabel);
 
   const rescanIconBtn = mustEl<HTMLButtonElement>("rescan-icon-btn");
   if (rescanIconBtn.childElementCount === 0) {
@@ -72,9 +86,13 @@ function ensureChromeNodes(): ChromeNodes {
 
   const tabItensBtn = mustEl<HTMLButtonElement>("tab-itens");
   const tabItensLabel = el("span");
-  const tabItensCount = el("span", "tab-count");
+  const tabItensCount = el("span", "tab-count tabular");
   tabItensCount.hidden = true;
   tabItensBtn.replaceChildren(icon(FolderSearch, 13), tabItensLabel, tabItensCount);
+
+  const tabToolsBtn = mustEl<HTMLButtonElement>("tab-tools");
+  const tabToolsLabel = el("span");
+  tabToolsBtn.replaceChildren(icon(Wrench, 13), tabToolsLabel);
 
   const tabAjustesBtn = mustEl<HTMLButtonElement>("tab-ajustes");
   const tabAjustesLabel = el("span");
@@ -83,18 +101,30 @@ function ensureChromeNodes(): ChromeNodes {
   const confirmBar = mustEl<HTMLElement>("confirm-bar");
   const confirmPermanentBadge = mustEl<HTMLElement>("confirm-permanent-badge");
   const confirmPermanentText = document.createTextNode("");
-  confirmPermanentBadge.replaceChildren(icon(AlertTriangle, 11), confirmPermanentText);
+  confirmPermanentBadge.replaceChildren(icon(AlertTriangle, 12), confirmPermanentText);
 
   const confirmMessage = mustEl<HTMLElement>("confirm-message");
+  const confirmHoldHint = mustEl<HTMLElement>("confirm-hold-hint");
   const confirmCancelBtn = mustEl<HTMLButtonElement>("confirm-cancel-btn");
   const confirmAcceptBtn = mustEl<HTMLButtonElement>("confirm-accept-btn");
+  const confirmAcceptContent = mustEl<HTMLElement>("confirm-accept-content");
   const confirmAcceptLabel = document.createTextNode("");
-  confirmAcceptBtn.replaceChildren(icon(Trash2, 12), confirmAcceptLabel);
+  confirmAcceptContent.replaceChildren(icon(Trash2, 12), confirmAcceptLabel);
 
-  const toastEl = mustEl<HTMLElement>("toast");
+  const holdHandle = attachHoldToConfirm(confirmAcceptBtn, {
+    durationMs: 1200,
+    isHoldRequired: () => Boolean(state.pendingConfirm?.isPermanent),
+    isEnabled: () => Boolean(state.pendingConfirm) && !isMutating() && !isScanningAny(),
+    onTrigger: () => {
+      confirmExecuteHandler?.();
+    },
+  });
+
+  const toastStack = mustEl<HTMLElement>("toast");
 
   chromeNodes = {
-    brandIconSlot,
+    openMapBtn,
+    openMapLabel,
     updateHeaderBtn,
     updateLabel,
     rescanIconBtn,
@@ -104,34 +134,44 @@ function ensureChromeNodes(): ChromeNodes {
     tabItensBtn,
     tabItensLabel,
     tabItensCount,
+    tabToolsBtn,
+    tabToolsLabel,
     tabAjustesBtn,
     tabAjustesLabel,
     confirmBar,
     confirmPermanentBadge,
     confirmPermanentText,
     confirmMessage,
+    confirmHoldHint,
     confirmCancelBtn,
     confirmAcceptBtn,
+    confirmAcceptContent,
     confirmAcceptLabel,
     confirmAcceptMode: "trash",
-    toastEl,
+    holdHandle,
+    toastStack,
   };
   return chromeNodes;
 }
 
-export function showToast(message: string): void {
-  const { toastEl } = ensureChromeNodes();
-  if (toastTimer !== undefined) {
-    window.clearTimeout(toastTimer);
+export function showToast(message: string, tone: ToastTone = "default"): void {
+  const { toastStack } = ensureChromeNodes();
+
+  while (toastStack.childElementCount >= MAX_TOASTS) {
+    toastStack.firstElementChild?.remove();
   }
-  toastEl.textContent = message;
-  toastEl.hidden = false;
-  toastEl.classList.add("is-open");
-  toastTimer = window.setTimeout(() => {
-    toastEl.classList.remove("is-open");
-    toastEl.hidden = true;
-    toastTimer = undefined;
-  }, 3400);
+
+  const item = el("div", tone === "default" ? "toast-item" : `toast-item is-${tone}`, message);
+  toastStack.append(item);
+
+  const dismiss = () => {
+    item.classList.add("is-leaving");
+    window.setTimeout(() => {
+      item.remove();
+    }, 180);
+  };
+
+  window.setTimeout(dismiss, 3400);
 }
 
 export function syncAtmosphere(): void {
@@ -152,13 +192,19 @@ export function updateChrome(): void {
   if (document.documentElement.lang !== copy.htmlLang) {
     document.documentElement.lang = copy.htmlLang;
   }
+
+  nodes.openMapLabel.textContent = copy.header.openMap;
+  nodes.openMapBtn.setAttribute("aria-label", copy.header.openMapAria);
+  nodes.openMapBtn.title = copy.header.openMapAria;
+
   nodes.tabListEl.setAttribute("aria-label", copy.tabs.navLabel);
   nodes.tabListEl.style.setProperty("--active-idx", String(TAB_INDEX[state.activeTab]));
+  nodes.tabListEl.style.setProperty("--segment-count", "4");
 
   nodes.rescanIconBtn.disabled = scanning || mutating;
   nodes.rescanIconBtn.classList.toggle("is-spinning", state.scanning);
   nodes.rescanIconBtn.setAttribute("aria-label", copy.header.rescanAria);
-  nodes.rescanIconBtn.title = copy.summary.scanDisk;
+  nodes.rescanIconBtn.title = `${copy.summary.scanDisk} (⌘R)`;
 
   const hasAvailableUpdate = Boolean(
     state.updateResult?.updateAvailable && state.updateResult.latestVersion,
@@ -187,27 +233,17 @@ export function updateChrome(): void {
 
   nodes.tabResumoLabel.textContent = copy.tabs.resumo;
   nodes.tabItensLabel.textContent = copy.tabs.itens;
+  nodes.tabToolsLabel.textContent = copy.tabs.tools;
   nodes.tabAjustesLabel.textContent = copy.tabs.ajustes;
 
   nodes.tabResumoBtn.tabIndex = state.activeTab === "resumo" ? 0 : -1;
   nodes.tabItensBtn.tabIndex = state.activeTab === "itens" ? 0 : -1;
+  nodes.tabToolsBtn.tabIndex = state.activeTab === "tools" ? 0 : -1;
   nodes.tabAjustesBtn.tabIndex = state.activeTab === "ajustes" ? 0 : -1;
 
   const count = state.summary?.items.length ?? 0;
   nodes.tabItensCount.textContent = count > 99 ? "99+" : formatInt(count, state.language);
   nodes.tabItensCount.hidden = count === 0;
-
-  const devBackBtn = document.getElementById("dev-back-btn") as HTMLButtonElement | null;
-  if (devBackBtn) {
-    devBackBtn.disabled = hooks.isDevBusy() || mutating;
-  }
-
-  const uninstallerBackBtn = document.getElementById(
-    "uninstaller-back-btn",
-  ) as HTMLButtonElement | null;
-  if (uninstallerBackBtn) {
-    uninstallerBackBtn.disabled = hooks.isUninstallerBusy() || mutating;
-  }
 
   const uninstallerRefreshBtn = document.getElementById(
     "uninstaller-refresh-btn",
@@ -224,7 +260,7 @@ function setConfirmAcceptMode(nodes: ChromeNodes, mode: "trash" | "permanent"): 
     return;
   }
   nodes.confirmAcceptMode = mode;
-  nodes.confirmAcceptBtn.replaceChildren(
+  nodes.confirmAcceptContent.replaceChildren(
     icon(mode === "permanent" ? AlertTriangle : Trash2, 12),
     nodes.confirmAcceptLabel,
   );
@@ -238,9 +274,15 @@ export function updateConfirmBar(): void {
   nodes.confirmCancelBtn.textContent = copy.items.cancel;
 
   if (!state.pendingConfirm) {
-    nodes.confirmBar.classList.remove("is-open", "is-permanent");
+    nodes.holdHandle.reset();
+    nodes.confirmBar.classList.remove("is-open", "is-permanent", "is-hold-required");
     nodes.confirmBar.hidden = true;
     nodes.confirmPermanentBadge.hidden = true;
+    nodes.confirmHoldHint.hidden = true;
+    nodes.confirmAcceptBtn.removeAttribute("aria-valuenow");
+    nodes.confirmAcceptBtn.removeAttribute("aria-valuemin");
+    nodes.confirmAcceptBtn.removeAttribute("aria-valuemax");
+    nodes.confirmAcceptBtn.removeAttribute("role");
     document.documentElement.style.removeProperty("--toast-bottom");
     document.documentElement.style.removeProperty("--confirm-bar-h");
     nodes.confirmAcceptBtn.disabled = false;
@@ -258,6 +300,7 @@ export function updateConfirmBar(): void {
   }
 
   if (!wasOpen) {
+    nodes.holdHandle.reset();
     const activeEl = document.activeElement;
     confirmReturnFocusEl =
       activeEl instanceof HTMLElement && !nodes.confirmBar.contains(activeEl) ? activeEl : null;
@@ -267,21 +310,41 @@ export function updateConfirmBar(): void {
   const busy = isMutating();
   let actionLabel: string;
   if (pending.kind === "snapshot") {
-    actionLabel = state.deletingSnapshots ? copy.snapshots.removing : copy.snapshots.confirmAction;
+    actionLabel = state.deletingSnapshots ? copy.snapshots.removing : copy.confirm.holdToConfirm;
   } else if (pending.kind === "dev") {
-    actionLabel = pending.getActionLabel(hooks.isDevBusy());
+    actionLabel = pending.isPermanent
+      ? hooks.isDevBusy()
+        ? pending.getActionLabel(true)
+        : copy.confirm.holdToConfirm
+      : pending.getActionLabel(hooks.isDevBusy());
   } else if (pending.kind === "uninstaller") {
-    actionLabel = pending.getActionLabel(hooks.isUninstallerBusy());
+    actionLabel = pending.isPermanent
+      ? hooks.isUninstallerBusy()
+        ? pending.getActionLabel(true)
+        : copy.confirm.holdToConfirm
+      : pending.getActionLabel(hooks.isUninstallerBusy());
   } else {
     actionLabel = state.trashing ? copy.items.moving : copy.items.moveToTrash;
   }
 
   nodes.confirmBar.classList.toggle("is-permanent", pending.isPermanent);
+  nodes.confirmBar.classList.toggle("is-hold-required", pending.isPermanent);
   if (pending.isPermanent) {
     nodes.confirmPermanentText.data = copy.confirm.permanentWarning;
     nodes.confirmPermanentBadge.hidden = false;
+    nodes.confirmHoldHint.textContent = copy.confirm.holdHint;
+    nodes.confirmHoldHint.hidden = false;
+    nodes.confirmAcceptBtn.setAttribute("aria-valuemin", "0");
+    nodes.confirmAcceptBtn.setAttribute("aria-valuemax", "100");
+    if (!nodes.confirmAcceptBtn.hasAttribute("aria-valuenow")) {
+      nodes.confirmAcceptBtn.setAttribute("aria-valuenow", "0");
+    }
   } else {
     nodes.confirmPermanentBadge.hidden = true;
+    nodes.confirmHoldHint.hidden = true;
+    nodes.confirmAcceptBtn.removeAttribute("aria-valuenow");
+    nodes.confirmAcceptBtn.removeAttribute("aria-valuemin");
+    nodes.confirmAcceptBtn.removeAttribute("aria-valuemax");
   }
 
   nodes.confirmMessage.textContent = pending.getLabel();

@@ -1,6 +1,6 @@
 [package]
 name="Atlas"
-version="1.0.0-beta.3"
+version="1.0.0-beta.5"
 license="MIT"
 authors=["vicode360"]
 repository="https://github.com/vicode360/atlas-disk"

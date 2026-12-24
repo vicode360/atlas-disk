@@ -6,7 +6,7 @@ Atlas is a native macOS menu-bar disk cleaner, storage inspector, and smart app 
 
 - **Zero Telemetry & Local-First:** No analytics, tracking, or silent network calls. Only optional user-initiated GitHub Release checks and optional AI classification run over the network.
 - **Trash-First Reversibility:** User files are never deleted via `std::fs::remove_dir_all` or `rm -rf`. Reviewed file moves use the macOS Trash. Snapshot and external tool operations have separate confirmations and may be irreversible.
-- **macOS Native Discipline:** Runs as a Dock-free menu-bar accessory (`ActivationPolicy::Accessory`) in a `420×540px` popover backed by `NSVisualEffectMaterial::Popover` vibrancy, honoring System Light/Dark mode, SIP/TCC boundaries, and silent `PermissionDenied` handling.
+- **macOS Native Discipline:** Runs as a Dock-free menu-bar accessory (`ActivationPolicy::Accessory`) in a `440×580px` popover backed by native vibrancy, honoring System Light/Dark mode, reduced transparency, reduced motion, SIP/TCC boundaries, and silent `PermissionDenied` handling.
 - **Full i18n Parity:** Complete runtime localization across English (`en`, default), Portuguese (`pt-br`), and Spanish (`es`).
 
 ## Key Capabilities

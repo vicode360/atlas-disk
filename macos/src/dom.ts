@@ -49,17 +49,33 @@ export type IconTileTone =
   | "indigo"
   | "pink";
 
-export function iconTile(node: IconNode, tone: IconTileTone, iconSize = 13): HTMLElement {
-  const tile = el("span", `icon-tile is-${tone}`);
-  tile.setAttribute("aria-hidden", "true");
+export type IconWellTone = "accent" | "warn" | "safe" | "danger" | "neutral";
+
+export function iconWell(node: IconNode, tone: IconWellTone = "neutral", iconSize = 14): HTMLElement {
+  const well = el("span", `icon-well is-${tone}`);
+  well.setAttribute("aria-hidden", "true");
   const svg = createElement(node, {
     width: iconSize,
     height: iconSize,
-    "stroke-width": 2,
+    "stroke-width": 1.85,
     "aria-hidden": "true",
   }) as SVGSVGElement;
-  tile.append(svg);
-  return tile;
+  well.append(svg);
+  return well;
+}
+
+export function iconTile(node: IconNode, tone: IconTileTone, iconSize = 14): HTMLElement {
+  const mapped: IconWellTone =
+    tone === "orange"
+      ? "warn"
+      : tone === "red"
+        ? "danger"
+        : tone === "green"
+          ? "safe"
+          : tone === "gray"
+            ? "neutral"
+            : "accent";
+  return iconWell(node, mapped, iconSize);
 }
 
 export function normalizeMacPath(path: string): string {
