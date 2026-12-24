@@ -451,7 +451,7 @@ pub fn uninstall_app(
         &app_dirs,
         home_dir,
         engine,
-        |path| trash::delete(path),
+        crate::scanner::trash_item,
     )
 }
 

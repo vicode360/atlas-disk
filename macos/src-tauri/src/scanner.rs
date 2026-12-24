@@ -798,6 +798,20 @@ pub(crate) fn validate_cleanable_target(
     Ok(canonical)
 }
 
+pub(crate) fn trash_item(path: &Path) -> Result<(), trash::Error> {
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        let mut ctx = trash::TrashContext::new();
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+        ctx.delete(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        trash::delete(path)
+    }
+}
+
 pub(crate) fn move_items_to_trash(
     engine: &RuleEngine,
     paths: &[String],
@@ -845,7 +859,7 @@ pub(crate) fn move_items_to_trash(
             continue;
         }
 
-        match trash::delete(&canonical_path) {
+        match trash_item(&canonical_path) {
             Ok(()) => {
                 freed_bytes =
                     freed_bytes.saturating_add(known_sizes.get(&raw_path).copied().unwrap_or(0));

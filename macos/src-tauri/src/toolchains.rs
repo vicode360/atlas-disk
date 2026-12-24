@@ -405,7 +405,7 @@ pub fn trash_toolchain_cache(
 ) -> Result<u64, String> {
     let canonical = validate_toolchain_cache_target(Path::new(path), engine)?;
     let size = known_size.unwrap_or_else(|| dir_disk_size(&canonical));
-    trash::delete(&canonical).map_err(|err| err.to_string())?;
+    crate::scanner::trash_item(&canonical).map_err(|err| err.to_string())?;
     Ok(size)
 }
 

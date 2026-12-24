@@ -690,7 +690,7 @@ pub fn trash_xcode_paths(
             .copied()
             .unwrap_or_else(|| entry_disk_size(&canonical));
 
-        match trash::delete(&canonical) {
+        match crate::scanner::trash_item(&canonical) {
             Ok(()) => {
                 freed_bytes = freed_bytes.saturating_add(estimated_size);
                 deleted_count = deleted_count.saturating_add(1);

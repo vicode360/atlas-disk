@@ -196,7 +196,6 @@ fn expanded(n: &Node, depth: usize, sum: u64, open: &HashMap<usize, bool>, visib
         )
 }
 impl Map {
-    #[cfg(windows)]
     pub fn after_removal(&mut self, t: &Tree) {
         let alive =
             |d: &usize| *d == ROOT || t.branches.get(*d).is_some_and(|b| b.parent.is_some());
@@ -444,13 +443,14 @@ impl Map {
         let hovered = ui.is_enabled() && ui.rect_contains_pointer(r);
         let mut pulling = false;
         if hovered && search.is_none() {
-            let (scroll, pointer, drag) = ui.input(|i| {
+            let (scroll, pinch, pointer, drag) = ui.input(|i| {
                 (
                     if animate {
                         i.smooth_scroll_delta.y
                     } else {
                         i.raw_scroll_delta.y
                     },
+                    i.zoom_delta(),
                     i.pointer.hover_pos(),
                     if i.pointer.is_decidedly_dragging() {
                         i.pointer.delta()
@@ -460,11 +460,12 @@ impl Map {
                 )
             });
             if let Some(pos) = pointer {
-                if scroll != 0. || drag != Vec2::ZERO {
+                let zooming = scroll != 0. || pinch != 1.;
+                if zooming || drag != Vec2::ZERO {
                     self.focus = None;
                 }
                 let before = self.zoom;
-                self.zoom = (self.zoom * (scroll * 0.004).exp()).clamp(1., 128.);
+                self.zoom = (self.zoom * (scroll * 0.004).exp() * pinch).clamp(1., 128.);
                 self.offset = (pos - r.min) - (pos - r.min - self.offset) * (self.zoom / before);
                 pulling = self.zoom > 1.
                     && ui.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging());
@@ -476,7 +477,7 @@ impl Map {
                     self.velocity = ui
                         .input(|i| i.pointer.velocity())
                         .clamp(Vec2::splat(-1500.), Vec2::splat(1500.));
-                } else if scroll != 0. {
+                } else if zooming {
                     self.velocity = Vec2::ZERO;
                 }
             }
@@ -1219,6 +1220,27 @@ mod tests {
         let mut widths = vec![];
         partition(v, r, 1000., r, &mut |_, b| widths.push(b.width()));
         assert_eq!(widths, vec![640., 360.]);
+    }
+    #[test]
+    fn pinch_to_zoom_scales_around_pointer_and_clears_velocity() {
+        let ctx = Context::default();
+        fonts(&ctx);
+        let t = tree();
+        let mut m = Map::default();
+        m.snapshot(&t);
+        let pos = pos2(250., 150.);
+        m.velocity = vec2(200., -100.);
+        m.focus = Some((4., vec2(-10., -10.)));
+        frame(
+            &ctx,
+            &mut m,
+            vec![Event::PointerMoved(pos), Event::Zoom(2.0)],
+        );
+        assert!((m.zoom - 2.0).abs() < 0.001);
+        assert_eq!(m.focus, None);
+        assert_eq!(m.velocity, Vec2::ZERO);
+        assert!((m.offset.x - (-250.)).abs() < 1.0);
+        assert!((m.offset.y - (-150.)).abs() < 1.0);
     }
 }
 

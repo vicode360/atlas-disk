@@ -8,6 +8,9 @@ mod cache;
 #[path = "../../../src/duplicates.rs"]
 mod duplicates;
 #[cfg(target_os = "macos")]
+#[path = "../../../src/file_ui.rs"]
+mod file_ui;
+#[cfg(target_os = "macos")]
 #[path = "../../../src/history.rs"]
 mod history;
 #[cfg(target_os = "macos")]
@@ -16,6 +19,8 @@ mod lang;
 #[cfg(target_os = "macos")]
 #[path = "../../../src/map.rs"]
 mod map;
+#[cfg(target_os = "macos")]
+mod removal;
 #[cfg(target_os = "macos")]
 mod scan;
 #[cfg(target_os = "macos")]
@@ -26,6 +31,15 @@ mod search;
 mod ui;
 #[cfg(target_os = "macos")]
 mod workspace;
+
+#[cfg(target_os = "macos")]
+pub fn reveal(path: &std::path::Path, file: bool) {
+    let mut cmd = std::process::Command::new("/usr/bin/open");
+    if file {
+        cmd.arg("-R");
+    }
+    let _ = cmd.arg(path).spawn();
+}
 
 fn main() {
     #[cfg(target_os = "macos")]
