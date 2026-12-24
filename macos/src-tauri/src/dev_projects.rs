@@ -589,7 +589,7 @@ pub fn trash_dev_artifacts<S: std::hash::BuildHasher>(
             .copied()
             .unwrap_or_else(|| dir_disk_size(&canonical_path));
 
-        match trash::delete(&canonical_path) {
+        match crate::scanner::trash_item(&canonical_path) {
             Ok(()) => {
                 freed_bytes = freed_bytes.saturating_add(estimated_size);
                 accepted_normalized.push(normalized);

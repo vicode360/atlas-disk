@@ -51,7 +51,6 @@ pub fn files(n: u64) -> String {
         }
     )
 }
-#[cfg(any(test, windows))]
 pub fn reason(s: &str) -> &str {
     if !pt() {
         return s;
@@ -61,6 +60,7 @@ pub fn reason(s: &str) -> &str {
         "Invalid filename in this folder" => "Nome de arquivo inválido nesta pasta",
         "Folder depth limit reached" => "Limite de profundidade alcançado",
         "Access denied by Windows" => "Acesso negado pelo Windows",
+        "Access denied by macOS" => "Acesso negado pelo macOS",
         _ => s,
     }
 }
@@ -94,6 +94,15 @@ mod tests {
             reason("Access denied by Windows"),
             "Acesso negado pelo Windows"
         );
+        PORTUGUESE.set(false);
+    }
+
+    #[test]
+    fn macos_reason_translation() {
+        assert!(!pt());
+        assert_eq!(reason("Access denied by macOS"), "Access denied by macOS");
+        PORTUGUESE.set(true);
+        assert_eq!(reason("Access denied by macOS"), "Acesso negado pelo macOS");
         PORTUGUESE.set(false);
     }
 }

@@ -156,6 +156,16 @@ pub fn fonts(ctx: &Context) {
         f.families
             .insert(FontFamily::Proportional, fallback.clone());
     }
+    #[cfg(target_os = "macos")]
+    if !f.font_data.contains_key("Segoe") {
+        if let Ok(b) = std::fs::read("/System/Library/Fonts/Helvetica.ttc") {
+            f.font_data
+                .insert("Segoe".into(), FontData::from_owned(b).into());
+            fallback.insert(0, "Segoe".into());
+            f.families
+                .insert(FontFamily::Proportional, fallback.clone());
+        }
+    }
     if let Ok(b) = std::fs::read(paths[1]) {
         f.font_data
             .insert("Semibold".into(), FontData::from_owned(b).into());

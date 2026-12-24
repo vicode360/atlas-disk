@@ -123,20 +123,27 @@ impl FileDialog {
         std::thread::spawn(move || {
             crate::lang::set(portuguese);
             let result = item.apply(mode).map(|()| {
-                use std::os::windows::ffi::OsStrExt;
-                let root = item.path.ancestors().last()?;
-                let wide: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
-                let (mut capacity, mut free) = (0, 0);
-                // SAFETY: terminated root string, independent writable counters.
-                let ok = unsafe {
-                    windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-                        wide.as_ptr(),
-                        std::ptr::null_mut(),
-                        &mut capacity,
-                        &mut free,
-                    )
-                };
-                (ok != 0).then(|| capacity.saturating_sub(free))
+                #[cfg(windows)]
+                {
+                    use std::os::windows::ffi::OsStrExt;
+                    let root = item.path.ancestors().last()?;
+                    let wide: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
+                    let (mut capacity, mut free) = (0, 0);
+                    // SAFETY: terminated root string, independent writable counters.
+                    let ok = unsafe {
+                        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                            wide.as_ptr(),
+                            std::ptr::null_mut(),
+                            &mut capacity,
+                            &mut free,
+                        )
+                    };
+                    (ok != 0).then(|| capacity.saturating_sub(free))
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    crate::workspace::volume_used(&item.path)
+                }
             });
             let _ = tx.send(result);
         });
@@ -206,9 +213,23 @@ impl FileDialog {
                         if row(
                             ui,
                             if item.is_dir {
-                                tr("Open in Explorer", "Abrir no Explorador")
+                                #[cfg(windows)]
+                                {
+                                    tr("Open in Explorer", "Abrir no Explorador")
+                                }
+                                #[cfg(target_os = "macos")]
+                                {
+                                    tr("Open in Finder", "Abrir no Finder")
+                                }
                             } else {
-                                tr("Show in Explorer", "Localizar no Explorador")
+                                #[cfg(windows)]
+                                {
+                                    tr("Show in Explorer", "Localizar no Explorador")
+                                }
+                                #[cfg(target_os = "macos")]
+                                {
+                                    tr("Show in Finder", "Mostrar no Finder")
+                                }
                             },
                             "folder",
                             false,
@@ -222,16 +243,31 @@ impl FileDialog {
                         }
                         ui.separator();
                         if !allow_removal {
+                            #[cfg(windows)]
                             ui.label(tr(
                                 "Finish the scan or stop live updates and refresh with F5.",
                                 "Conclua a leitura ou pare o mapa ao vivo e atualize com F5.",
+                            ));
+                            #[cfg(target_os = "macos")]
+                            ui.label(tr(
+                                "Finish the scan or stop live updates and refresh with ⌘R.",
+                                "Conclua a leitura ou pare o mapa ao vivo e atualize com ⌘R.",
                             ));
                             return;
                         }
                         if !item.in_bin()
                             && row(
                                 ui,
-                                tr("Move to Recycle Bin", "Mover para a Lixeira"),
+                                {
+                                    #[cfg(windows)]
+                                    {
+                                        tr("Move to Recycle Bin", "Mover para a Lixeira")
+                                    }
+                                    #[cfg(target_os = "macos")]
+                                    {
+                                        tr("Move to Trash", "Mover para a Lixeira")
+                                    }
+                                },
                                 "trash",
                                 false,
                             )
@@ -241,7 +277,14 @@ impl FileDialog {
                         if row(
                             ui,
                             if item.bin_container() {
-                                tr("Empty my Recycle Bin", "Esvaziar minha Lixeira")
+                                #[cfg(windows)]
+                                {
+                                    tr("Empty my Recycle Bin", "Esvaziar minha Lixeira")
+                                }
+                                #[cfg(target_os = "macos")]
+                                {
+                                    tr("Empty Trash", "Esvaziar Lixeira")
+                                }
                             } else {
                                 tr("Delete permanently", "Excluir permanentemente")
                             },
@@ -265,7 +308,27 @@ impl FileDialog {
                     .frame(Frame::popup(&ctx.style()).inner_margin(22).corner_radius(12.))
                     .show(ctx,|ui|{
                         ui.set_width(465.);
-                        let title=if t.bin_container(){tr("Empty my Recycle Bin?","Esvaziar minha Lixeira?")}else if erase{tr("Delete permanently?","Excluir permanentemente?")}else{tr("Move to Recycle Bin?","Mover para a Lixeira?")};
+                        let title = if t.bin_container() {
+                            #[cfg(windows)]
+                            {
+                                tr("Empty my Recycle Bin?", "Esvaziar minha Lixeira?")
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                tr("Empty Trash?", "Esvaziar Lixeira?")
+                            }
+                        } else if erase {
+                            tr("Delete permanently?", "Excluir permanentemente?")
+                        } else {
+                            #[cfg(windows)]
+                            {
+                                tr("Move to Recycle Bin?", "Mover para a Lixeira?")
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                tr("Move to Trash?", "Mover para a Lixeira?")
+                            }
+                        };
                         ui.label(RichText::new(title).font(font(22.,true)).color(if erase{c.danger}else{c.ink}));
                         ui.add_space(11.);
                         path_card(ui,t);
@@ -274,19 +337,60 @@ impl FileDialog {
                            ui.label(tr("Includes the contents of this folder. Close apps that may change them.","Inclui o conteúdo da pasta. Feche apps que possam alterá-lo."));
                            ui.add_space(6.);
                         }
-                        let warning=if t.bin_container(){
-                           tr("Permanently removes your scanned files and folders in the Recycle Bin on this drive. Other accounts and system folders stay intact.","Apaga de vez os seus arquivos e pastas encontrados na Lixeira desta unidade. Preserva as outras contas e as pastas do sistema.")
-                        }else if erase && t.in_bin(){
-                           tr("Only this item and its restore record, if present, will be deleted. This cannot be undone.","Só este item e seu registro de restauração, se houver, serão excluídos. Não é possível desfazer.")
-                        }else if erase{
-                           tr("This skips the Recycle Bin and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita.")
-                        }else{
-                           tr("You can restore this item from the Recycle Bin. It will still use disk space until removed from the bin.","Você poderá restaurar o item pela Lixeira do Windows. O espaço só será liberado quando ele for excluído de lá.")
+                        let warning = if t.bin_container() {
+                            #[cfg(windows)]
+                            {
+                                tr("Permanently removes your scanned files and folders in the Recycle Bin on this drive. Other accounts and system folders stay intact.","Apaga de vez os seus arquivos e pastas encontrados na Lixeira desta unidade. Preserva as outras contas e as pastas do sistema.")
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                tr("Permanently removes items in the Trash.","Apaga de vez os itens na Lixeira.")
+                            }
+                        } else if erase && t.in_bin() {
+                            tr("Only this item and its restore record, if present, will be deleted. This cannot be undone.","Só este item e seu registro de restauração, se houver, serão excluídos. Não é possível desfazer.")
+                        } else if erase {
+                            #[cfg(windows)]
+                            {
+                                tr("This skips the Recycle Bin and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita.")
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                tr("This skips the Trash and cannot be undone.","O item não passará pela Lixeira. Essa ação não pode ser desfeita.")
+                            }
+                        } else {
+                            #[cfg(windows)]
+                            {
+                                tr("You can restore this item from the Recycle Bin. It will still use disk space until removed from the bin.","Você poderá restaurar o item pela Lixeira do Windows. O espaço só será liberado quando ele for excluído de lá.")
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                tr("You can restore this item from the Trash. It will still use disk space until removed from the Trash.","Você poderá restaurar o item pela Lixeira. O espaço só será liberado quando ele for excluído de lá.")
+                            }
                         };
                         ui.label(warning);
                         ui.add_space(17.);
                         ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                           let action=if t.bin_container(){tr("Empty Recycle Bin","Esvaziar Lixeira")}else if erase{tr("Delete permanently","Excluir permanentemente")}else{tr("Move to Recycle Bin","Mover para a Lixeira")};
+                           let action = if t.bin_container() {
+                               #[cfg(windows)]
+                               {
+                                   tr("Empty Recycle Bin","Esvaziar Lixeira")
+                               }
+                               #[cfg(target_os = "macos")]
+                               {
+                                   tr("Empty Trash","Esvaziar Lixeira")
+                               }
+                           } else if erase {
+                               tr("Delete permanently","Excluir permanentemente")
+                           } else {
+                               #[cfg(windows)]
+                               {
+                                   tr("Move to Recycle Bin","Mover para a Lixeira")
+                               }
+                               #[cfg(target_os = "macos")]
+                               {
+                                   tr("Move to Trash","Mover para a Lixeira")
+                               }
+                           };
                            confirmed=button_for(ui,action,erase);
                            cancel=ui.add_sized([95.,36.],Button::new(tr("Cancel","Cancelar"))).clicked();
                         });
@@ -303,7 +407,14 @@ impl FileDialog {
             Self::Working(rx, t, mode) => match rx.try_recv() {
                 Ok(Ok(used)) => Next::Updated(
                     if *mode == Mode::Trash {
-                        tr("Moved to Recycle Bin", "Item enviado à Lixeira")
+                        #[cfg(windows)]
+                        {
+                            tr("Moved to Recycle Bin", "Item enviado à Lixeira")
+                        }
+                        #[cfg(target_os = "macos")]
+                        {
+                            tr("Moved to Trash", "Item enviado à Lixeira")
+                        }
                     } else {
                         tr("Deleted permanently", "Item excluído permanentemente")
                     },
@@ -323,7 +434,10 @@ impl FileDialog {
                     Modal::new(Id::new("working")).show(ctx, |ui| {
                         if t.bin_container() {
                             ui.spinner();
+                            #[cfg(windows)]
                             ui.label(tr("Emptying your Recycle Bin…", "Esvaziando sua Lixeira…"));
+                            #[cfg(target_os = "macos")]
+                            ui.label(tr("Emptying Trash…", "Esvaziando Lixeira…"));
                             return;
                         }
                         if *mode == Mode::Erase && t.is_dir && t.count > 0 {
@@ -344,7 +458,14 @@ impl FileDialog {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(if *mode == Mode::Trash {
-                                tr("Moving to Recycle Bin…", "Movendo para a Lixeira…")
+                                #[cfg(windows)]
+                                {
+                                    tr("Moving to Recycle Bin…", "Movendo para a Lixeira…")
+                                }
+                                #[cfg(target_os = "macos")]
+                                {
+                                    tr("Moving to Trash…", "Movendo para a Lixeira…")
+                                }
                             } else {
                                 tr("Deleting permanently…", "Excluindo permanentemente…")
                             });
@@ -361,10 +482,20 @@ impl FileDialog {
                     .show(ctx, |ui| {
                         ui.set_width(464.);
                         ui.heading(if *mode == Mode::Trash {
-                            tr(
-                                "Could not confirm move to Recycle Bin",
-                                "Não foi possível confirmar a reciclagem",
-                            )
+                            #[cfg(windows)]
+                            {
+                                tr(
+                                    "Could not confirm move to Recycle Bin",
+                                    "Não foi possível confirmar a reciclagem",
+                                )
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                tr(
+                                    "Could not move to Trash",
+                                    "Não foi possível mover para a Lixeira",
+                                )
+                            }
                         } else {
                             tr("Deletion stopped", "Exclusão interrompida")
                         });
