@@ -13,7 +13,8 @@ import type {
   UserRulesStatus,
 } from "./types";
 
-export type TabId = "resumo" | "itens" | "ajustes";
+export type TabId = "resumo" | "itens" | "tools" | "ajustes";
+export type ToolsSubTab = "uninstaller" | "dev" | "snapshots";
 export type RiskFilter = "todos" | RiskLevel | "orphan";
 export type SortMode = "largest" | "oldest" | "safest";
 export type ThemeMode = "system" | "light" | "dark";
@@ -47,7 +48,7 @@ export type PendingConfirmAction =
     }
   | {
       kind: "dev";
-      originTab: "ajustes";
+      originTab: "tools";
       isPermanent: boolean;
       getLabel: () => string;
       getActionLabel: (inProgress: boolean) => string;
@@ -55,7 +56,7 @@ export type PendingConfirmAction =
     }
   | {
       kind: "uninstaller";
-      originTab: "resumo";
+      originTab: "tools";
       isPermanent: boolean;
       getLabel: () => string;
       getActionLabel: (inProgress: boolean) => string;
@@ -64,6 +65,7 @@ export type PendingConfirmAction =
 
 export interface AppViewState {
   activeTab: TabId;
+  activeToolsSubTab: ToolsSubTab;
   appVersion: string;
   theme: ThemeMode;
   language: AppLanguage;
@@ -162,6 +164,7 @@ export function dismissFdaBanner(): void {
 
 export const state: AppViewState = {
   activeTab: "resumo",
+  activeToolsSubTab: "uninstaller",
   appVersion: "0.4.2",
   theme: readSavedTheme(),
   language: "en",
@@ -215,12 +218,14 @@ export const state: AppViewState = {
 export const tabScrollTop: Record<TabId, number> = {
   resumo: 0,
   itens: 0,
+  tools: 0,
   ajustes: 0,
 };
 
 export const subViewScrollTop = {
   dev: 0,
   uninstaller: 0,
+  snapshots: 0,
 };
 
 export interface BusyStateHooks {

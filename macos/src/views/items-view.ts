@@ -334,24 +334,28 @@ export function createItemsView(deps: ItemsViewDeps): ItemsViewController {
 
       const top = el("div", "item-top");
       const titleGroup = el("div", "item-title-group");
-      titleGroup.append(el("span", `risk-badge risk-${item.risk}`, copy.risk[item.risk]));
+
+      const riskDot = el("span", `risk-dot risk-${item.risk}`);
+      riskDot.title = copy.risk[item.risk];
+      riskDot.setAttribute("aria-hidden", "true");
+      titleGroup.append(riskDot, el("span", "visually-hidden", copy.risk[item.risk]));
 
       const nameSpan = el("span", "item-name", item.name);
       nameSpan.title = item.path;
       titleGroup.append(nameSpan);
 
-      // Keep rows uncluttered: max 2 inline badges (risk + optional orphan OR AI chip)
+      // Zero badge soup: at most ONE optional tag (Orphan OR AI)
       if (item.isOrphanApp) {
         titleGroup.append(el("span", "orphan-badge", copy.items.orphanBadge));
       } else if (item.aiClassified) {
         const chip = el("span", "ai-chip");
-        chip.append(icon(Sparkles, 10), document.createTextNode(copy.items.aiChip));
+        chip.append(icon(Sparkles, 11), document.createTextNode(copy.items.aiChip));
         titleGroup.append(chip);
       }
 
       top.append(
         titleGroup,
-        el("span", "item-size", formatBytes(item.sizeBytes, state.language)),
+        el("span", "item-size tabular mono-val", formatBytes(item.sizeBytes, state.language)),
       );
 
       const dustBar = createDustBar(item.sizeBytes, maxItemBytes, riskToDustVariant(item.risk));
@@ -359,13 +363,11 @@ export function createItemsView(deps: ItemsViewDeps): ItemsViewController {
       row.append(top, dustBar, reason);
 
       if (item.topExtensions.length > 0) {
-        const extRow = el("div", "ext-row");
-        for (const ext of item.topExtensions.slice(0, 4)) {
-          extRow.append(
-            el("span", "ext-chip", `${ext.ext} · ${formatBytes(ext.sizeBytes, state.language)}`),
-          );
-        }
-        row.append(extRow);
+        const extLine = item.topExtensions
+          .slice(0, 3)
+          .map((ext) => `${ext.ext} ${formatBytes(ext.sizeBytes, state.language)}`)
+          .join(" · ");
+        row.append(el("p", "item-ext-inline tabular mono-val", extLine));
       }
 
       const footer = el("div", "item-footer");
@@ -458,14 +460,18 @@ export function createItemsView(deps: ItemsViewDeps): ItemsViewController {
           const subRow = el("div", "subitem-row");
           const subTop = el("div", "subitem-top");
           const subTitle = el("div", "item-title-group");
+          const subRiskDot = el("span", `risk-dot risk-${sub.risk}`);
+          subRiskDot.title = copy.risk[sub.risk];
+          subRiskDot.setAttribute("aria-hidden", "true");
           subTitle.append(
-            el("span", `risk-badge risk-${sub.risk}`, copy.risk[sub.risk]),
+            subRiskDot,
+            el("span", "visually-hidden", copy.risk[sub.risk]),
             el("span", "subitem-name", sub.name),
           );
           subTitle.title = sub.path;
           subTop.append(
             subTitle,
-            el("span", "item-size", formatBytes(sub.sizeBytes, state.language)),
+            el("span", "item-size tabular mono-val", formatBytes(sub.sizeBytes, state.language)),
           );
 
           const subDustBar = createDustBar(

@@ -586,10 +586,24 @@ impl Atlas {
         } else if active {
             c.blue
         } else if c.dark {
-            rgb(88, 214, 169)
+            rgb(52, 211, 153)
         } else {
-            rgb(16, 141, 101)
+            rgb(5, 150, 105)
         };
+        if active && self.motion {
+            let phase = (ctx.input(|i| i.time) * 1.35).fract() as f32;
+            let ring_r = 3.6 + phase * 6.8;
+            let ring_a = ((1. - phase) * 120.) as u8;
+            p.circle_stroke(
+                pos2(full.left() + 18., y),
+                ring_r,
+                Stroke::new(
+                    1.4_f32,
+                    Color32::from_rgba_unmultiplied(c.blue.r(), c.blue.g(), c.blue.b(), ring_a),
+                ),
+            );
+            ctx.request_repaint();
+        }
         p.circle_filled(pos2(full.left() + 18., y), 3.6, state_color);
         let mut end = label(
             &p,
@@ -612,12 +626,12 @@ impl Atlas {
                 j.coverage = target;
             }
             if active {
-                let rail = rect(end + 12., y - 2., 96., 4.);
-                p.rect_filled(rail, 2., c.line);
+                let rail = rect(end + 12., y - 3., 104., 6.);
+                p.rect_filled(rail, 3., c.line);
                 if j.coverage > 0. {
                     p.rect_filled(
-                        Rect::from_min_size(rail.min, vec2(rail.width() * j.coverage, 4.)),
-                        2.,
+                        Rect::from_min_size(rail.min, vec2(rail.width() * j.coverage, 6.)),
+                        3.,
                         c.blue,
                     );
                 }
@@ -691,9 +705,9 @@ impl Atlas {
                 .interact(hit, Id::new("read_issues"), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
             let warn = if c.dark {
-                rgb(241, 185, 112)
+                rgb(245, 158, 11)
             } else {
-                rgb(153, 78, 10)
+                rgb(180, 83, 9)
             };
             if res.hovered() || res.has_focus() {
                 p.rect_filled(hit, 5., c.raised);
@@ -1070,18 +1084,68 @@ impl Atlas {
                         );
                         let status = Rect::from_min_size(
                             pos2(r.left() + 9., r.bottom() - 38.),
-                            vec2((r.width() - 18.).min(500.), 29.),
+                            vec2((r.width() - 18.).min(500.), 30.),
                         );
-                        ui.painter().rect_filled(status, 5., c.panel);
+                        ui.painter().rect_filled(status, 8., c.panel);
+                        border(ui.painter(), status, 8, c.line);
+                        let dot_col = if self.live_manual_stale {
+                            if c.dark {
+                                rgb(245, 158, 11)
+                            } else {
+                                rgb(217, 119, 6)
+                            }
+                        } else {
+                            c.blue
+                        };
+                        ui.painter().circle_filled(
+                            pos2(status.left() + 13., status.center().y),
+                            3.5,
+                            dot_col,
+                        );
                         fit(
                             ui.painter(),
-                            status.shrink2(vec2(8., 0.)),
+                            Rect::from_min_max(status.min + vec2(24., 0.), status.max - vec2(8., 0.)),
                             note,
-                            13.,
+                            12.5,
                             true,
                             c.ink,
                             false,
                         );
+                    }
+                    // Floating zoom reset pill inside the macOS map viewport.
+                    if j.map.zoom > 1.02 && self.action.is_none() && !self.search.open {
+                        let zoom_txt =
+                            format!("{:.0}% · {}", j.map.zoom * 100., tr("Reset", "Ajustar"));
+                        let zw = ui
+                            .painter()
+                            .layout_no_wrap(zoom_txt.clone(), font(12.5, true), c.ink)
+                            .size()
+                            .x
+                            + 22.;
+                        let pill = Rect::from_min_size(
+                            pos2(r.right() - zw - 10., r.bottom() - 38.),
+                            vec2(zw, 30.),
+                        );
+                        let resp = ui
+                            .interact(pill, Id::new("zoom_reset_pill"), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        let zhot = resp.hovered() || resp.has_focus();
+                        ui.painter()
+                            .rect_filled(pill, 8., if zhot { c.hover } else { c.panel });
+                        border(ui.painter(), pill, 8, if zhot { c.blue } else { c.line });
+                        label(
+                            ui.painter(),
+                            pill.center(),
+                            Align2::CENTER_CENTER,
+                            zoom_txt,
+                            12.5,
+                            true,
+                            if zhot { c.blue } else { c.ink },
+                        );
+                        if resp.clicked() {
+                            j.map.reset_view();
+                            ctx.request_repaint();
+                        }
                     }
                     hit = j.map.hit.take().filter(|_| !stale);
                 }

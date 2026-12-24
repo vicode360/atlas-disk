@@ -10,10 +10,7 @@
   padding: 10px var(--row-px);
   border-radius: var(--r-group);
   background: var(--glass-surface);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border: 0.5px solid var(--glass-border);
-  box-shadow: inset 0 0.5px 0 var(--glass-specular-top);
+  border: 1px solid var(--glass-border);
   flex-shrink: 0;
 }
 
@@ -41,8 +38,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border: 0;
   border-radius: var(--r-xs);
   background: transparent;
@@ -161,6 +158,12 @@
   align-items: center;
   gap: 5px;
   white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.disk-legend-item.is-emphasized {
+  color: var(--label);
+  font-weight: 600;
 }
 
 .legend-dot {
@@ -207,11 +210,8 @@
   height: 36px;
   padding: 0 14px;
   border-radius: var(--r-capsule);
-  border: 0.5px solid var(--glass-border);
+  border: 1px solid var(--glass-border);
   background: var(--glass-surface);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  box-shadow: inset 0 0.5px 0 var(--glass-specular-top);
   color: var(--label);
   font-size: var(--text-sub);
   font-weight: 600;
@@ -248,10 +248,7 @@
   padding: 0 14px;
   border-radius: var(--r-capsule);
   background: var(--glass-surface);
-  border: 0.5px solid var(--glass-border);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  box-shadow: inset 0 0.5px 0 var(--glass-specular-top);
+  border: 1px solid var(--glass-border);
   min-width: 0;
 }
 
@@ -346,77 +343,174 @@
   opacity: 0.45;
 }
 
-/* ── Storage Breakdown Inset Group ───────────────────────────────────────── */
-.storage-bar-row {
-  padding-top: 10px;
-  padding-bottom: 10px;
-  min-height: 0;
+/* ── Signature Move: Topographic Storage Strip ───────────────────────────── */
+.topo-map-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.storage-bar-track {
+.topo-strip-wrap {
+  padding: 10px var(--row-px);
+  border-bottom: 1px solid var(--separator);
+}
+
+.topo-strip {
   display: flex;
   width: 100%;
-  height: 8px;
-  gap: 1.5px;
-  border-radius: var(--r-capsule);
+  height: 36px;
+  gap: 2px;
+  border-radius: var(--r-control);
   overflow: hidden;
   background: var(--bar-track);
 }
 
-.storage-bar-seg {
-  border: 0;
-  padding: 0;
+.topo-block {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
   height: 100%;
-  min-width: 6px;
+  min-width: 10px;
+  padding: 4px 6px;
+  border: 0;
+  text-align: left;
+  color: var(--topo-on-accent);
+  overflow: hidden;
   transition:
-    filter var(--dur-fast) var(--ease-out),
-    flex-basis 260ms var(--ease-out);
+    opacity var(--dur-fast) var(--ease-out),
+    filter var(--dur-fast) var(--ease-out);
 }
 
-.storage-bar-seg:hover {
-  filter: brightness(1.1);
+.topo-block:hover {
+  filter: brightness(1.08);
 }
 
-.storage-bar-seg:focus-visible {
+.topo-block:focus-visible {
   outline: 2px solid var(--focus-ring-inset);
   outline-offset: -2px;
 }
 
-.storage-bar-seg.is-developer,
+.topo-block.is-dimmed {
+  opacity: 0.42;
+}
+
+.topo-block-name {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.topo-block-pct {
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1;
+  opacity: 0.9;
+}
+
+.topo-block.is-developer,
 .storage-dot.is-developer {
   background: var(--cat-developer);
 }
 
-.storage-bar-seg.is-orphan,
+.topo-block.is-orphan,
 .storage-dot.is-orphan {
   background: var(--cat-orphan);
 }
 
-.storage-bar-seg.is-browser,
+.topo-block.is-browser,
 .storage-dot.is-browser {
   background: var(--cat-browser);
 }
 
-.storage-bar-seg.is-ai,
+.topo-block.is-ai,
 .storage-dot.is-ai {
   background: var(--cat-ai);
 }
 
-.storage-bar-seg.is-apps,
+.topo-block.is-apps,
 .storage-dot.is-apps {
   background: var(--cat-apps);
 }
 
-.storage-bar-seg.is-other,
+.topo-block.is-other,
 .storage-dot.is-other {
   background: var(--cat-other);
 }
 
-.storage-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+.storage-cat-row.is-topo-active {
+  background: var(--fill-quaternary);
+}
+
+.storage-cat-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--label-secondary);
   flex-shrink: 0;
+}
+
+.storage-cat-pct {
+  font-size: var(--text-meta);
+  color: var(--label-tertiary);
+  min-width: 30px;
+  text-align: right;
+}
+
+.storage-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.item-ext-inline {
+  font-size: var(--text-meta);
+  color: var(--label-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Unified Tools Tab (Apps / Dev / Snapshots) ──────────────────────────── */
+.tools-subnav {
+  height: 30px;
+}
+
+.tools-body-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tools-snapshots-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.tools-snap-header {
+  padding: 2px 2px 0;
+}
+
+.tools-snap-hint {
+  line-height: 1.4;
+}
+
+.snapshot-item-row {
+  justify-content: space-between;
 }
 
 .hardlink-footnote {
@@ -548,11 +642,8 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   background: var(--glass-surface);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border: 0.5px solid var(--glass-border);
+  border: 1px solid var(--glass-border);
   border-radius: var(--r-group);
-  box-shadow: inset 0 0.5px 0 var(--glass-specular-top);
 }
 
 .item-row {

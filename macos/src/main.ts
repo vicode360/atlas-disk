@@ -1,9 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createAppActions } from "./actions";
-import { showToast, syncAtmosphere, updateChrome, updateConfirmBar } from "./confirm-bar";
+import {
+  registerConfirmExecutor,
+  showToast,
+  syncAtmosphere,
+  updateChrome,
+  updateConfirmBar,
+} from "./confirm-bar";
 import { createDevPanel, type DevConfirmRequest } from "./dev/dev-panel";
 import { el, mustEl } from "./dom";
+import { getCopy } from "./i18n";
 import {
   applyTheme,
   isMutating,
@@ -13,43 +20,57 @@ import {
   subViewScrollTop,
   tabScrollTop,
   type TabId,
+  type ToolsSubTab,
 } from "./state";
 import type { AiConfig, DiskHealth, UserRulesStatus } from "./types";
 import { createUninstallerPanel, type UninstallerConfirmRequest } from "./uninstaller-panel";
 import { createItemsView } from "./views/items-view";
 import { createSettingsView } from "./views/settings-view";
 import { createSummaryView } from "./views/summary-view";
+import { createToolsView } from "./views/tools-view";
 
 const panelResumo = mustEl<HTMLElement>("panel-resumo");
 const panelItens = mustEl<HTMLElement>("panel-itens");
+const panelTools = mustEl<HTMLElement>("panel-tools");
 const panelAjustes = mustEl<HTMLElement>("panel-ajustes");
+const openMapBtn = mustEl<HTMLButtonElement>("open-map");
 const updateHeaderBtn = mustEl<HTMLButtonElement>("update-header-btn");
 const rescanIconBtn = mustEl<HTMLButtonElement>("rescan-icon-btn");
 const tabResumoBtn = mustEl<HTMLButtonElement>("tab-resumo");
 const tabItensBtn = mustEl<HTMLButtonElement>("tab-itens");
+const tabToolsBtn = mustEl<HTMLButtonElement>("tab-tools");
 const tabAjustesBtn = mustEl<HTMLButtonElement>("tab-ajustes");
 const confirmCancelBtn = mustEl<HTMLButtonElement>("confirm-cancel-btn");
-const confirmAcceptBtn = mustEl<HTMLButtonElement>("confirm-accept-btn");
-const tabButtons = [tabResumoBtn, tabItensBtn, tabAjustesBtn];
+const tabButtons = [tabResumoBtn, tabItensBtn, tabToolsBtn, tabAjustesBtn];
 
 const devMountEl = el("div", "dev-subview-mount");
 const uninstallerMountEl = el("div", "dev-subview-mount");
+
+function isDevEnabled(): boolean {
+  return Boolean(state.settingsDraft?.devToolsEnabled ?? state.aiConfig?.devToolsEnabled);
+}
 
 const actions = createAppActions({
   renderActiveTab: () => renderActiveTab(),
   renderSummary: () => summaryView.render(),
   renderItems: () => itemsView.render(),
+  renderTools: () => toolsView.render(),
   updateScanProgress: (text) => summaryView.updateProgressText(text),
 });
 
+function openDiskMap(): void {
+  void invoke("open_map").catch((error) => showToast(String(error), "error"));
+}
+
 const devPanel = createDevPanel({
   container: devMountEl,
-  isVisible: () => state.activeTab === "ajustes" && state.devSubViewOpen,
+  isVisible: () =>
+    state.activeTab === "tools" && state.activeToolsSubTab === "dev" && isDevEnabled(),
   getLanguage: () => state.language,
   isGlobalBusy: () =>
     state.scanning || state.trashing || state.deletingSnapshots || uninstallerPanel.isBusy(),
   requestConfirm: (req: DevConfirmRequest) => {
-    state.pendingConfirm = { kind: "dev", originTab: "ajustes", ...req };
+    state.pendingConfirm = { kind: "dev", originTab: "tools", ...req };
     updateConfirmBar();
   },
   clearConfirm: () => {
@@ -69,12 +90,12 @@ const devPanel = createDevPanel({
 
 const uninstallerPanel = createUninstallerPanel({
   container: uninstallerMountEl,
-  isVisible: () => state.activeTab === "resumo" && state.uninstallerSubViewOpen,
+  isVisible: () => state.activeTab === "tools" && state.activeToolsSubTab === "uninstaller",
   getLanguage: () => state.language,
   isGlobalBusy: () =>
     state.scanning || state.trashing || state.deletingSnapshots || devPanel.isBusy(),
   requestConfirm: (req: UninstallerConfirmRequest) => {
-    state.pendingConfirm = { kind: "uninstaller", originTab: "resumo", ...req };
+    state.pendingConfirm = { kind: "uninstaller", originTab: "tools", ...req };
     updateConfirmBar();
   },
   clearConfirm: (force = false) => {
@@ -101,11 +122,15 @@ registerBusyHooks({
 
 const settingsView = createSettingsView({
   panel: panelAjustes,
-  devMountEl,
-  devPanel,
   onRenderActiveTab: () => renderActiveTab(),
-  onOpenDevSubView: openDevSubView,
-  onExitDevSubView: exitDevSubView,
+  onOpenDevInTools: () => openToolsSubTab("dev"),
+  onDevModeChanged: (enabled) => {
+    if (!enabled) {
+      devPanel.deactivate();
+    } else if (state.activeTab === "tools" && state.activeToolsSubTab === "dev") {
+      devPanel.activate();
+    }
+  },
   onCheckUpdates: actions.checkUpdates,
   onInstallUpdate: actions.installUpdate,
 });
@@ -120,14 +145,9 @@ const itemsView = createItemsView({
 
 const summaryView = createSummaryView({
   panel: panelResumo,
-  uninstallerMountEl,
-  uninstallerPanel,
   onRunScan: actions.runScan,
   onRequestCleanSafe: actions.requestCleanSafeTargets,
-  onRefreshSnapshots: (silent) => actions.refreshSnapshots(silent),
   onSaveScanProfile: (profile, notify) => settingsView.saveScanProfilePreference(profile, notify),
-  onOpenUninstaller: openUninstallerSubView,
-  onExitUninstaller: exitUninstallerSubView,
   onSelectCategory: (category) => {
     state.riskFilter = "todos";
     state.categoryFilter = category;
@@ -153,21 +173,46 @@ const summaryView = createSummaryView({
     state.searchQuery = "";
     setActiveTab("itens", false);
   },
-  onSetActiveTab: setActiveTab,
+  onOpenDiskMap: openDiskMap,
+});
+
+const toolsView = createToolsView({
+  panel: panelTools,
+  uninstallerMountEl,
+  uninstallerPanel,
+  devMountEl,
+  devPanel,
+  onSelectSubTab: openToolsSubTab,
+  onEnableDevTools: async () => {
+    if (!state.aiConfig) {
+      return;
+    }
+    if (state.settingsDraft) {
+      state.settingsDraft.devToolsEnabled = true;
+    }
+    await settingsView.saveDevToolsEnabledPreference(true);
+    openToolsSubTab("dev");
+  },
+  onRefreshSnapshots: (silent) => actions.refreshSnapshots(silent),
 });
 
 function getTabScrollContainer(tab: TabId): HTMLElement | null {
   if (tab === "resumo") {
-    return state.uninstallerSubViewOpen
-      ? uninstallerMountEl.querySelector<HTMLElement>(".uninstaller-list")
-      : panelResumo;
+    return panelResumo;
   }
   if (tab === "itens") {
     return panelItens.querySelector<HTMLElement>(".items-list");
   }
-  return state.devSubViewOpen
-    ? devMountEl.querySelector<HTMLElement>(".dev-body")
-    : panelAjustes;
+  if (tab === "tools") {
+    if (state.activeToolsSubTab === "uninstaller") {
+      return uninstallerMountEl.querySelector<HTMLElement>(".uninstaller-list");
+    }
+    if (state.activeToolsSubTab === "dev") {
+      return devMountEl.querySelector<HTMLElement>(".dev-body");
+    }
+    return panelTools.querySelector<HTMLElement>(".tools-snapshots-wrap");
+  }
+  return panelAjustes;
 }
 
 function saveTabScroll(tab: TabId): void {
@@ -175,10 +220,8 @@ function saveTabScroll(tab: TabId): void {
   if (!scroller) {
     return;
   }
-  if (tab === "ajustes" && state.devSubViewOpen) {
-    subViewScrollTop.dev = scroller.scrollTop;
-  } else if (tab === "resumo" && state.uninstallerSubViewOpen) {
-    subViewScrollTop.uninstaller = scroller.scrollTop;
+  if (tab === "tools") {
+    subViewScrollTop[state.activeToolsSubTab] = scroller.scrollTop;
   } else {
     tabScrollTop[tab] = scroller.scrollTop;
   }
@@ -189,97 +232,80 @@ function restoreTabScroll(tab: TabId): void {
   if (!scroller) {
     return;
   }
-  if (tab === "ajustes" && state.devSubViewOpen) {
-    scroller.scrollTop = subViewScrollTop.dev;
-  } else if (tab === "resumo" && state.uninstallerSubViewOpen) {
-    scroller.scrollTop = subViewScrollTop.uninstaller;
+  if (tab === "tools") {
+    scroller.scrollTop = subViewScrollTop[state.activeToolsSubTab];
   } else {
     scroller.scrollTop = tabScrollTop[tab];
   }
 }
 
-function renderActiveTab(skipDevRender = false, skipUninstallerRender = false): void {
+function renderActiveTab(skipToolsPanelRender = false): void {
   syncAtmosphere();
   updateChrome();
   updateConfirmBar();
   if (state.activeTab === "resumo") {
-    summaryView.render(skipUninstallerRender);
+    summaryView.render();
   } else if (state.activeTab === "itens") {
     itemsView.render();
+  } else if (state.activeTab === "tools") {
+    toolsView.render(skipToolsPanelRender);
   } else {
-    settingsView.render(skipDevRender);
+    settingsView.render();
   }
 }
 
-function openUninstallerSubView(): void {
-  if (state.activeTab === "resumo" && state.uninstallerSubViewOpen) {
+function openToolsSubTab(subTab: ToolsSubTab): void {
+  if (isMutating()) {
     return;
   }
+  const switchingFromUninstaller =
+    state.activeTab === "tools" &&
+    state.activeToolsSubTab === "uninstaller" &&
+    subTab !== "uninstaller";
+  const switchingFromDev =
+    state.activeTab === "tools" && state.activeToolsSubTab === "dev" && subTab !== "dev";
+
   saveTabScroll(state.activeTab);
-  state.uninstallerSubViewOpen = true;
-  if (state.pendingConfirm && !isMutating()) {
+  if (switchingFromUninstaller) {
+    uninstallerPanel.deactivate();
+  }
+  if (switchingFromDev) {
+    devPanel.deactivate();
+  }
+  if (
+    state.pendingConfirm &&
+    !isMutating() &&
+    ((state.pendingConfirm.kind === "uninstaller" && subTab !== "uninstaller") ||
+      (state.pendingConfirm.kind === "dev" && subTab !== "dev") ||
+      (state.pendingConfirm.kind === "snapshot" && subTab !== "snapshots"))
+  ) {
     state.pendingConfirm = null;
     updateConfirmBar();
   }
-  if (state.activeTab !== "resumo") {
-    setActiveTab("resumo");
-    return;
-  }
-  summaryView.render(true);
-  uninstallerPanel.activate();
-  restoreTabScroll("resumo");
-}
 
-function exitUninstallerSubView(): void {
-  if (!state.uninstallerSubViewOpen || uninstallerPanel.isBusy() || isMutating()) {
+  state.activeToolsSubTab = subTab;
+  if (state.activeTab !== "tools") {
+    setActiveTab("tools");
     return;
   }
-  saveTabScroll("resumo");
-  uninstallerPanel.deactivate();
-  state.uninstallerSubViewOpen = false;
-  summaryView.render();
-  restoreTabScroll("resumo");
-}
 
-function openDevSubView(): void {
-  const enabled = state.settingsDraft?.devToolsEnabled ?? state.aiConfig?.devToolsEnabled ?? false;
-  if (!enabled) {
-    return;
+  toolsView.render(true);
+  if (subTab === "uninstaller") {
+    uninstallerPanel.activate();
+  } else if (subTab === "dev" && isDevEnabled()) {
+    devPanel.activate();
   }
-  saveTabScroll("ajustes");
-  state.devSubViewOpen = true;
-  if (state.activeTab !== "ajustes") {
-    setActiveTab("ajustes");
-    return;
-  }
-  settingsView.render(true);
-  devPanel.activate();
-  restoreTabScroll("ajustes");
-}
-
-function exitDevSubView(): void {
-  if (!state.devSubViewOpen || devPanel.isBusy() || isMutating()) {
-    return;
-  }
-  saveTabScroll("ajustes");
-  devPanel.deactivate();
-  state.devSubViewOpen = false;
-  settingsView.render();
-  restoreTabScroll("ajustes");
+  restoreTabScroll("tools");
 }
 
 function setActiveTab(tab: TabId, preserveScroll = true): void {
-  if (tab === "ajustes" && state.activeTab === "ajustes" && state.devSubViewOpen) {
-    exitDevSubView();
-    return;
-  }
-  if (tab === "resumo" && state.activeTab === "resumo" && state.uninstallerSubViewOpen) {
-    exitUninstallerSubView();
-    return;
-  }
   saveTabScroll(state.activeTab);
-  if (state.activeTab === "resumo" && state.uninstallerSubViewOpen && tab !== "resumo") {
-    uninstallerPanel.deactivate();
+  if (state.activeTab === "tools" && tab !== "tools") {
+    if (state.activeToolsSubTab === "uninstaller") {
+      uninstallerPanel.deactivate();
+    } else if (state.activeToolsSubTab === "dev") {
+      devPanel.deactivate();
+    }
   }
   state.activeTab = tab;
   for (const btn of tabButtons) {
@@ -290,28 +316,54 @@ function setActiveTab(tab: TabId, preserveScroll = true): void {
   }
   panelResumo.hidden = tab !== "resumo";
   panelItens.hidden = tab !== "itens";
+  panelTools.hidden = tab !== "tools";
   panelAjustes.hidden = tab !== "ajustes";
+
   if (state.pendingConfirm && state.pendingConfirm.originTab !== tab && !isMutating()) {
     state.pendingConfirm = null;
   }
-  const activatingDev = tab === "ajustes" && state.devSubViewOpen;
-  const activatingUninstaller = tab === "resumo" && state.uninstallerSubViewOpen;
-  renderActiveTab(activatingDev, activatingUninstaller);
-  if (activatingDev) {
-    devPanel.activate();
-  }
+
+  const activatingUninstaller = tab === "tools" && state.activeToolsSubTab === "uninstaller";
+  const activatingDev = tab === "tools" && state.activeToolsSubTab === "dev" && isDevEnabled();
+  renderActiveTab(activatingUninstaller || activatingDev);
   if (activatingUninstaller) {
     uninstallerPanel.activate();
+  } else if (activatingDev) {
+    devPanel.activate();
   }
   if (preserveScroll) {
     restoreTabScroll(tab);
   }
 }
 
+function executePendingConfirm(): void {
+  const pending = state.pendingConfirm;
+  if (!pending) {
+    return;
+  }
+  if (pending.kind === "trash") {
+    void actions.executeTrash(pending.paths);
+  } else if (pending.kind === "snapshot") {
+    void actions.executeDeleteSnapshots(pending.dateTokens);
+  } else {
+    void (async () => {
+      try {
+        await pending.onConfirm();
+      } finally {
+        if (state.pendingConfirm === pending) {
+          state.pendingConfirm = null;
+        }
+        updateChrome();
+        updateConfirmBar();
+      }
+    })();
+  }
+}
+
 function wireEvents(): void {
-  mustEl<HTMLButtonElement>("open-map").addEventListener("click", () => {
-    void invoke("open_map").catch((error) => showToast(String(error)));
-  });
+  registerConfirmExecutor(executePendingConfirm);
+  openMapBtn.addEventListener("click", openDiskMap);
+
   for (const btn of tabButtons) {
     btn.addEventListener("click", () => {
       const target = btn.dataset.tab as TabId | undefined;
@@ -359,32 +411,8 @@ function wireEvents(): void {
     updateConfirmBar();
   });
 
-  confirmAcceptBtn.addEventListener("click", () => {
-    const pending = state.pendingConfirm;
-    if (!pending) {
-      return;
-    }
-    if (pending.kind === "trash") {
-      void actions.executeTrash(pending.paths);
-    } else if (pending.kind === "snapshot") {
-      void actions.executeDeleteSnapshots(pending.dateTokens);
-    } else {
-      void (async () => {
-        try {
-          await pending.onConfirm();
-        } finally {
-          if (state.pendingConfirm === pending) {
-            state.pendingConfirm = null;
-          }
-          updateChrome();
-          updateConfirmBar();
-        }
-      })();
-    }
-  });
-
   window.addEventListener("focus", () => {
-    if (state.fdaGranted === false) {
+    if (state.fdaGranted === false && !state.fdaDismissed) {
       void actions.refreshFullDiskAccess();
     }
   });
@@ -403,16 +431,12 @@ function wireEvents(): void {
         event.preventDefault();
         return;
       }
-      if (state.activeTab === "resumo" && state.uninstallerSubViewOpen) {
+      if (
+        state.activeTab === "tools" &&
+        state.activeToolsSubTab === "uninstaller" &&
+        uninstallerPanel.handleSearchEscape()
+      ) {
         event.preventDefault();
-        if (!uninstallerPanel.handleSearchEscape()) {
-          exitUninstallerSubView();
-        }
-        return;
-      }
-      if (state.activeTab === "ajustes" && state.devSubViewOpen) {
-        event.preventDefault();
-        exitDevSubView();
       }
       return;
     }
@@ -425,14 +449,15 @@ function wireEvents(): void {
         if (!isScanningAny() && !isMutating()) {
           void actions.runScan();
         }
+      } else if (key === "m") {
+        event.preventDefault();
+        openDiskMap();
       } else if (key === "u") {
         event.preventDefault();
-        if (!isMutating()) {
-          openUninstallerSubView();
-        }
+        openToolsSubTab("uninstaller");
       } else if (key === "f") {
         event.preventDefault();
-        if (state.activeTab === "resumo" && state.uninstallerSubViewOpen) {
+        if (state.activeTab === "tools" && state.activeToolsSubTab === "uninstaller") {
           uninstallerPanel.focusSearch();
         } else {
           setActiveTab("itens");
@@ -446,68 +471,35 @@ function wireEvents(): void {
         setActiveTab("itens");
       } else if (key === "3") {
         event.preventDefault();
+        setActiveTab("tools");
+      } else if (key === "4") {
+        event.preventDefault();
         setActiveTab("ajustes");
       }
-    }
-  });
-
-  window.addEventListener("focus", () => {
-    if (state.fdaGranted === false && !state.fdaDismissed) {
-      void actions.refreshFullDiskAccess();
     }
   });
 
   void listen<string>("tray-action", (event) => {
     const action = event.payload;
     if (action === "developer") {
-      if (isMutating() || state.devSubViewOpen) return;
-      if (state.settingsDraft?.devToolsEnabled ?? state.aiConfig?.devToolsEnabled) {
-        openDevSubView();
-      } else {
-        setActiveTab("ajustes");
-        requestAnimationFrame(() => {
-          document.querySelector("#dev-mode-toggle")?.scrollIntoView({ block: "center" });
-          showToast({
-            en: "Enable Developer Mode to review developer tools.",
-            "pt-br": "Ative o modo desenvolvedor para revisar as ferramentas.",
-            es: "Activa el modo desarrollador para revisar las herramientas.",
-          }[state.language]);
-        });
+      if (isMutating()) return;
+      openToolsSubTab("dev");
+      if (!isDevEnabled()) {
+        showToast(getCopy(state.language).tools.devEnableDesc);
       }
     } else if (action === "cleanup") {
       if (!isMutating()) {
-        if (!state.summary && state.uninstallerSubViewOpen) exitUninstallerSubView();
         setActiveTab(state.summary ? "itens" : "resumo");
       }
     } else if (action === "scan") {
-      if (state.uninstallerSubViewOpen) {
-        if (uninstallerPanel.isBusy() || isMutating()) {
-          return;
-        }
-        if (state.activeTab === "resumo") {
-          exitUninstallerSubView();
-        } else {
-          uninstallerPanel.deactivate();
-          state.uninstallerSubViewOpen = false;
-        }
-      }
+      if (isMutating()) return;
       if (state.activeTab !== "resumo") {
         setActiveTab("resumo");
       }
       void actions.runScan();
     } else if (action === "uninstaller") {
-      if (!isMutating()) {
-        openUninstallerSubView();
-      }
+      openToolsSubTab("uninstaller");
     } else if (action === "settings") {
-      if (state.devSubViewOpen && !devPanel.isBusy() && !isMutating()) {
-        if (state.activeTab === "ajustes") {
-          exitDevSubView();
-          return;
-        }
-        devPanel.deactivate();
-        state.devSubViewOpen = false;
-      }
       setActiveTab("ajustes");
     }
   }).catch(() => {

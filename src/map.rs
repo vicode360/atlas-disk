@@ -166,7 +166,8 @@ struct Fold {
 }
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
+    // Crisp exponential-feeling cubic ease-out for folder reveals.
+    1. - (1. - t).powi(3)
 }
 #[derive(Default)]
 pub struct Map {
@@ -175,6 +176,9 @@ pub struct Map {
     origin: Vec2,
     velocity: Vec2,
     dragging: bool,
+    parallax: Vec2,
+    hover_rect: Option<Rect>,
+    hover_alpha: f32,
 
     pub open: HashMap<usize, bool>,
     pub layer: Layer,
@@ -196,6 +200,11 @@ fn expanded(n: &Node, depth: usize, sum: u64, open: &HashMap<usize, bool>, visib
         )
 }
 impl Map {
+    pub fn reset_view(&mut self) {
+        self.focus = Some((1., Vec2::ZERO));
+        self.velocity = Vec2::ZERO;
+    }
+
     pub fn after_removal(&mut self, t: &Tree) {
         let alive =
             |d: &usize| *d == ROOT || t.branches.get(*d).is_some_and(|b| b.parent.is_some());
@@ -230,7 +239,8 @@ impl Map {
         let mut closed = false;
         self.folds.retain(|d, f| {
             let on = self.open[d];
-            f.phase = (f.phase + if on { dt / 0.215 } else { -dt / 0.158 }).clamp(0., 1.);
+            // Exit faster than enter for crisp spatial continuity.
+            f.phase = (f.phase + if on { dt / 0.22 } else { -dt / 0.145 }).clamp(0., 1.);
             if !on && f.phase == 0. {
                 closed = true;
             }
@@ -546,6 +556,27 @@ impl Map {
             );
             return;
         }
+        let target_parallax = if animate && hovered && !pulling && search.is_none() {
+            ui.input(|i| i.pointer.hover_pos())
+                .map(|pos| {
+                    let half = (r.size() * 0.5).max(Vec2::splat(1.));
+                    ((pos - r.center()) / half).clamp(Vec2::splat(-1.), Vec2::splat(1.))
+                })
+                .unwrap_or(Vec2::ZERO)
+        } else {
+            Vec2::ZERO
+        };
+        if animate {
+            let pk = 1. - (-dt * 10.).exp();
+            self.parallax += (target_parallax - self.parallax) * pk;
+            if (target_parallax - self.parallax).length() > 0.002 {
+                ui.ctx().request_repaint();
+            } else {
+                self.parallax = target_parallax;
+            }
+        } else {
+            self.parallax = Vec2::ZERO;
+        }
         let mut scene = Scene {
             ui,
             clip: r,
@@ -553,9 +584,12 @@ impl Map {
             folds: &self.folds,
             open: &self.open,
             hover: None,
+            hover_bounds: None,
             hit: None,
             small: None,
             origin: Vec2::splat(0.5),
+            parallax: self.parallax,
+            animate,
             total: actual,
             alpha: 1.,
             dark: ui.visuals().dark_mode,
@@ -564,6 +598,61 @@ impl Map {
             search,
         };
         scene.paint(ROOT, canvas, 0);
+        // Smooth gliding Cobalt optical hover loupe above the treemap.
+        if animate && search.is_none() {
+            let lk = 1. - (-dt * 24.).exp();
+            if let Some(target_b) = scene.hover_bounds {
+                self.hover_rect = Some(match self.hover_rect {
+                    Some(prev) => Rect::from_min_max(
+                        prev.min + (target_b.min - prev.min) * lk,
+                        prev.max + (target_b.max - prev.max) * lk,
+                    ),
+                    None => target_b,
+                });
+                self.hover_alpha += (1. - self.hover_alpha) * lk;
+                let curr = self.hover_rect.unwrap();
+                let dist = (curr.min - target_b.min).length() + (curr.max - target_b.max).length();
+                if dist > 0.35 || (1. - self.hover_alpha) > 0.01 {
+                    ui.ctx().request_repaint();
+                } else {
+                    self.hover_rect = Some(target_b);
+                    self.hover_alpha = 1.;
+                }
+            } else {
+                self.hover_alpha *= (-dt * 18.).exp();
+                if self.hover_alpha > 0.01 {
+                    ui.ctx().request_repaint();
+                } else {
+                    self.hover_alpha = 0.;
+                    self.hover_rect = None;
+                }
+            }
+            if let Some(loupe) = self.hover_rect.filter(|_| self.hover_alpha > 0.02) {
+                let c = colors(ui.visuals().dark_mode);
+                let a_outer = (235. * self.hover_alpha) as u8;
+                let a_inner = (72. * self.hover_alpha) as u8;
+                let outer_col =
+                    Color32::from_rgba_unmultiplied(c.blue.r(), c.blue.g(), c.blue.b(), a_outer);
+                p.rect_stroke(
+                    loupe,
+                    0,
+                    Stroke::new(2.0_f32, outer_col),
+                    StrokeKind::Inside,
+                );
+                if loupe.width() > 6. && loupe.height() > 6. {
+                    p.line_segment(
+                        [
+                            loupe.left_top() + vec2(2., 2.5),
+                            loupe.right_top() + vec2(-2., 2.5),
+                        ],
+                        Stroke::new(1.0_f32, Color32::from_white_alpha(a_inner)),
+                    );
+                }
+            }
+        } else {
+            self.hover_rect = None;
+            self.hover_alpha = 0.;
+        }
         if let Some(b) = scene.small {
             let z = (self.zoom * (168. / b.width()).max(104. / b.height())).clamp(self.zoom, 128.);
             let dest = (r.size() / 2. - (b.center() - canvas.min) * (z / self.zoom))
@@ -616,26 +705,26 @@ fn partition(v: &[Tile], r: Rect, sum: f64, clip: Rect, f: &mut impl FnMut(&Tile
 pub fn tint(files: u64, dark: bool) -> (Color32, Color32) {
     if dark {
         let bg = match files {
-            0..=1 => rgb(52, 101, 135),
-            2..=9 => rgb(45, 91, 130),
-            10..=99 => rgb(39, 81, 125),
-            100..=999 => rgb(34, 72, 118),
-            1_000..=9_999 => rgb(32, 63, 109),
-            10_000..=99_999 => rgb(27, 54, 94),
-            100_000..=999_999 => rgb(23, 44, 76),
-            _ => rgb(18, 35, 60),
+            0..=1 => rgb(47, 79, 128),
+            2..=9 => rgb(41, 71, 118),
+            10..=99 => rgb(36, 64, 108),
+            100..=999 => rgb(31, 56, 97),
+            1_000..=9_999 => rgb(27, 49, 86),
+            10_000..=99_999 => rgb(23, 42, 74),
+            100_000..=999_999 => rgb(20, 35, 62),
+            _ => rgb(17, 29, 51),
         };
-        return (bg, WHITE);
+        return (bg, rgb(241, 245, 249));
     }
     match files {
-        0..=1 => (rgb(221, 237, 255), INK),
-        2..=9 => (rgb(195, 223, 255), INK),
-        10..=99 => (rgb(156, 202, 251), INK),
-        100..=999 => (rgb(117, 178, 245), INK),
-        1_000..=9_999 => (rgb(48, 111, 197), WHITE),
-        10_000..=99_999 => (rgb(31, 84, 162), WHITE),
-        100_000..=999_999 => (rgb(22, 65, 136), WHITE),
-        _ => (rgb(15, 46, 101), WHITE),
+        0..=1 => (rgb(219, 234, 254), INK),
+        2..=9 => (rgb(191, 219, 254), INK),
+        10..=99 => (rgb(147, 197, 253), INK),
+        100..=999 => (rgb(96, 165, 250), INK),
+        1_000..=9_999 => (rgb(37, 99, 235), WHITE),
+        10_000..=99_999 => (rgb(29, 78, 216), WHITE),
+        100_000..=999_999 => (rgb(30, 64, 175), WHITE),
+        _ => (rgb(23, 37, 84), WHITE),
     }
 }
 struct Scene<'a> {
@@ -646,6 +735,8 @@ struct Scene<'a> {
     small: Option<Rect>,
     alpha: f32,
     origin: Vec2,
+    parallax: Vec2,
+    animate: bool,
     folds: &'a HashMap<usize, Fold>,
     open: &'a HashMap<usize, bool>,
     ui: &'a Ui,
@@ -653,6 +744,7 @@ struct Scene<'a> {
     layers: &'a HashMap<usize, Vec<Tile>>,
     search: Option<&'a Search>,
     hover: Option<(usize, usize)>,
+    hover_bounds: Option<Rect>,
     hit: Option<Action>,
 }
 impl Scene<'_> {
@@ -695,6 +787,16 @@ impl Scene<'_> {
                 alpha
             });
             p.rect_filled(b, 0, bg);
+            // Subtle stepped cartographic specular rim along top edge of larger tiles.
+            if b.width() > 28. && b.height() > 18. {
+                p.line_segment(
+                    [b.left_top() + vec2(0., 0.5), b.right_top() + vec2(0., 0.5)],
+                    Stroke::new(
+                        1.0_f32,
+                        Color32::from_white_alpha(if self.dark { 18 } else { 42 }),
+                    ),
+                );
+            }
             if b.width() < 3. || b.height() < 3. {
                 return;
             }
@@ -730,10 +832,11 @@ impl Scene<'_> {
                 hover = response.hovered() || response.has_focus();
                 if hover {
                     self.hover = Some((d, t.slot));
+                    self.hover_bounds = Some(b);
                     p.rect_filled(
                         hot,
                         0,
-                        Color32::from_white_alpha(if fg == WHITE { 4 } else { 24 }),
+                        Color32::from_white_alpha(if fg == WHITE { 10 } else { 28 }),
                     );
                 }
                 if self.search.is_some() {
@@ -764,37 +867,60 @@ impl Scene<'_> {
                 }
                 if hover {
                     response.on_hover_ui_at_pointer(|ui| {
+                        let c = colors(self.dark);
                         ui.set_max_width(390.);
-                        ui.label(RichText::new(&*n.name).font(font(15., true)));
+                        ui.label(RichText::new(&*n.name).font(font(14.5, true)).color(c.ink));
                         let mut line =
                             format!("{}   ·   {}", info().amount, percent(n.size, self.total));
                         if n.dir > 0 {
                             line.push_str("   ·   ");
                             line.push_str(&info().count);
                         }
-                        ui.label(RichText::new(line).color(colors(self.dark).sub));
+                        ui.label(RichText::new(line).font(font(12.5, false)).color(c.sub));
+                        if self.total > 0 {
+                            let share = (n.size as f32 / self.total as f32).clamp(0., 1.);
+                            let (bar_r, _) = ui.allocate_exact_size(vec2(190., 5.), Sense::hover());
+                            ui.painter().rect_filled(bar_r, 2.5, c.line);
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(
+                                    bar_r.min,
+                                    vec2((bar_r.width() * share).max(3.), 5.),
+                                ),
+                                2.5,
+                                c.blue,
+                            );
+                        }
                         if t.slot != usize::MAX {
-                            ui.label(format!(
-                                "{}: {}",
-                                self.layer.label(),
-                                self.layer.description(category)
-                            ));
+                            ui.horizontal(|ui| {
+                                let (dot_r, _) =
+                                    ui.allocate_exact_size(vec2(8., 8.), Sense::hover());
+                                ui.painter().rect_filled(dot_r, 2., bg);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {}",
+                                        self.layer.label(),
+                                        self.layer.description(category)
+                                    ))
+                                    .font(font(12., false))
+                                    .color(c.sub),
+                                );
+                            });
                         }
                     });
                 }
             }
             let edge = if hover {
                 if self.dark || fg == WHITE {
-                    rgb(140, 202, 255)
+                    rgb(124, 179, 255)
                 } else {
-                    rgb(26, 80, 176)
+                    rgb(29, 78, 216)
                 }
             } else if self.dark {
-                rgb(82, 121, 165)
+                rgb(62, 84, 116)
             } else if fg == WHITE {
-                rgb(162, 197, 239)
+                rgb(147, 197, 253)
             } else {
-                rgb(98, 146, 202)
+                rgb(148, 163, 184)
             };
             if inside {
                 let Captions {
@@ -802,6 +928,12 @@ impl Scene<'_> {
                 } = info();
                 let band = Rect::from_min_size(b.min, vec2(b.width(), head)).intersect(self.clip);
                 if band.is_positive() {
+                    // Subtle header-band depth tint distinguishing opened container plates.
+                    p.rect_filled(
+                        band,
+                        0,
+                        Color32::from_black_alpha(if self.dark { 26 } else { 10 }),
+                    );
                     let w = band.width();
                     let y = band.center().y;
                     if stacked && w > 42. {
@@ -917,9 +1049,20 @@ impl Scene<'_> {
                         15.
                     };
                     let cy = vis.center().y;
+                    let depth_shift = if self.animate && !hover {
+                        (self.parallax * -(1.0 + (depth.min(4) as f32) * 0.4))
+                            .clamp(Vec2::splat(-3.), Vec2::splat(3.))
+                    } else {
+                        Vec2::ZERO
+                    };
                     fit(
                         &p,
-                        rect(vis.left() + 4., cy - py - 1., w - 8., py + 1.),
+                        rect(
+                            vis.left() + 4. + depth_shift.x,
+                            cy - py - 1. + depth_shift.y,
+                            w - 8.,
+                            py + 1.,
+                        ),
                         &n.name,
                         pt,
                         true,
@@ -928,7 +1071,12 @@ impl Scene<'_> {
                     );
                     fit(
                         &p,
-                        rect(vis.left() + 2., cy, w - 4., py + 1.),
+                        rect(
+                            vis.left() + 2. + depth_shift.x,
+                            cy + depth_shift.y,
+                            w - 4.,
+                            py + 1.,
+                        ),
                         caption(),
                         if big {
                             16.
@@ -987,7 +1135,7 @@ impl Scene<'_> {
                     Stroke::new(3.0_f32, colors(self.dark).blue),
                     StrokeKind::Inside,
                 );
-            } else if hover {
+            } else if hover && !self.animate {
                 p.rect_stroke(b, 0, Stroke::new(2.0_f32, edge), StrokeKind::Inside);
             } else {
                 p.line_segment([b.left_top(), b.right_top()], Stroke::new(1.0_f32, edge));

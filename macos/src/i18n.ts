@@ -6,14 +6,19 @@ export interface CopyBundle {
   tabs: {
     resumo: string;
     itens: string;
+    tools: string;
     dev: string;
     ajustes: string;
     navLabel: string;
   };
   confirm: {
     permanentWarning: string;
+    holdToConfirm: string;
+    holdHint: string;
   };
   header: {
+    openMap: string;
+    openMapAria: string;
     updateIdle: string;
     checkingUpdate: string;
     installingUpdate: string;
@@ -61,6 +66,16 @@ export interface CopyBundle {
     uninstallerSubtitle: string;
     backToSummary: string;
     profileBadgeHint: (profile: string) => string;
+    openFullMap: string;
+  };
+  tools: {
+    apps: string;
+    dev: string;
+    snapshots: string;
+    devEnableTitle: string;
+    devEnableDesc: string;
+    devEnableAction: string;
+    openInTools: string;
   };
   storage: {
     title: string;
@@ -372,15 +387,20 @@ const BUNDLES: Record<AppLanguage, CopyBundle> = {
     locale: "pt-BR",
     tabs: {
       resumo: "Resumo",
-      itens: "Itens",
+      itens: "Limpar",
+      tools: "Apps/Dev",
       dev: "Ferramentas Dev",
       ajustes: "Ajustes",
       navLabel: "Navegação principal",
     },
     confirm: {
       permanentWarning: "Ação permanente — não vai para a Lixeira",
+      holdToConfirm: "Segure para apagar",
+      holdHint: "Irreversível — pressione e segure por 1,2s",
     },
     header: {
+      openMap: "Mapa",
+      openMapAria: "Abrir Mapa de Disco (⌘M)",
       updateIdle: "Atualizar",
       checkingUpdate: "Checando…",
       installingUpdate: "Atualizando…",
@@ -430,6 +450,17 @@ const BUNDLES: Record<AppLanguage, CopyBundle> = {
       uninstallerSubtitle: "Remove apps + sobras em ~/Library",
       backToSummary: "Resumo",
       profileBadgeHint: (profile) => `Perfil de scan: ${profile} (clique para alternar)`,
+      openFullMap: "Abrir Mapa",
+    },
+    tools: {
+      apps: "Apps",
+      dev: "Dev",
+      snapshots: "Snapshots",
+      devEnableTitle: "Ferramentas Dev desativadas",
+      devEnableDesc:
+        "Ative o modo desenvolvedor para inspecionar build artifacts, Xcode, Docker e caches Homebrew.",
+      devEnableAction: "Ativar Ferramentas Dev",
+      openInTools: "Abrir em Apps/Dev",
     },
     storage: {
       title: "Distribuição de Espaço",
@@ -814,16 +845,21 @@ const BUNDLES: Record<AppLanguage, CopyBundle> = {
     htmlLang: "en",
     locale: "en-US",
     tabs: {
-      resumo: "Summary",
-      itens: "Items",
+      resumo: "Overview",
+      itens: "Clean",
+      tools: "Tools",
       dev: "Developer Tools",
       ajustes: "Settings",
       navLabel: "Main navigation",
     },
     confirm: {
       permanentWarning: "Permanent action — does not go to Trash",
+      holdToConfirm: "Hold to delete",
+      holdHint: "Irreversible — press and hold for 1.2s",
     },
     header: {
+      openMap: "Disk Map",
+      openMapAria: "Open Disk Map (⌘M)",
       updateIdle: "Update",
       checkingUpdate: "Checking…",
       installingUpdate: "Updating…",
@@ -873,6 +909,17 @@ const BUNDLES: Record<AppLanguage, CopyBundle> = {
       uninstallerSubtitle: "Uninstall apps + ~/Library leftovers",
       backToSummary: "Summary",
       profileBadgeHint: (profile) => `Scan profile: ${profile} (click to switch)`,
+      openFullMap: "Open Disk Map",
+    },
+    tools: {
+      apps: "Apps",
+      dev: "Dev",
+      snapshots: "Snapshots",
+      devEnableTitle: "Developer Tools disabled",
+      devEnableDesc:
+        "Enable Developer Mode to inspect stale build artifacts, Xcode, Docker, and Homebrew caches.",
+      devEnableAction: "Enable Developer Tools",
+      openInTools: "Open in Tools",
     },
     storage: {
       title: "Storage Breakdown",
@@ -1254,15 +1301,20 @@ const BUNDLES: Record<AppLanguage, CopyBundle> = {
     locale: "es-ES",
     tabs: {
       resumo: "Resumen",
-      itens: "Ítems",
+      itens: "Limpiar",
+      tools: "Apps/Dev",
       dev: "Herramientas Dev",
       ajustes: "Ajustes",
       navLabel: "Navegación principal",
     },
     confirm: {
       permanentWarning: "Acción permanente — no va a la Papelera",
+      holdToConfirm: "Mantén para borrar",
+      holdHint: "Irreversible — mantén pulsado 1,2s",
     },
     header: {
+      openMap: "Mapa",
+      openMapAria: "Abrir Mapa de Disco (⌘M)",
       updateIdle: "Actualizar",
       checkingUpdate: "Buscando…",
       installingUpdate: "Actualizando…",
@@ -1312,6 +1364,17 @@ const BUNDLES: Record<AppLanguage, CopyBundle> = {
       uninstallerSubtitle: "Desinstala apps + restos en ~/Library",
       backToSummary: "Resumen",
       profileBadgeHint: (profile) => `Perfil de escaneo: ${profile} (clic para cambiar)`,
+      openFullMap: "Abrir Mapa",
+    },
+    tools: {
+      apps: "Apps",
+      dev: "Dev",
+      snapshots: "Snapshots",
+      devEnableTitle: "Herramientas Dev desactivadas",
+      devEnableDesc:
+        "Activa el modo desarrollador para revisar build artifacts, Xcode, Docker y cachés de Homebrew.",
+      devEnableAction: "Activar Herramientas Dev",
+      openInTools: "Abrir en Apps/Dev",
     },
     storage: {
       title: "Desglose de Espacio",

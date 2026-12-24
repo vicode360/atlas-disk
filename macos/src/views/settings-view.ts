@@ -15,20 +15,16 @@ import {
   Terminal,
 } from "lucide";
 import { showToast, updateChrome } from "../confirm-bar";
-import type { DevPanelController } from "../dev/dev-panel";
 import {
   basenameOf,
-  createSubViewHeader,
   el,
   icon,
-  iconTile,
+  iconWell,
   normalizeMacPath,
-  type SubViewHeader,
 } from "../dom";
 import { formatInt, getCopy } from "../i18n";
 import {
   enqueueConfigSave,
-  isMutating,
   sanitizeAiConfigForSave,
   setThemeMode,
   state,
@@ -45,19 +41,18 @@ import type {
 
 export interface SettingsViewDeps {
   panel: HTMLElement;
-  devMountEl: HTMLElement;
-  devPanel: DevPanelController;
   onRenderActiveTab: () => void;
-  onOpenDevSubView: () => void;
-  onExitDevSubView: () => void;
+  onOpenDevInTools: () => void;
+  onDevModeChanged: (enabled: boolean) => void;
   onCheckUpdates: () => Promise<void>;
   onInstallUpdate: () => Promise<void>;
 }
 
 export interface SettingsViewController {
-  render: (skipDevRender?: boolean) => void;
+  render: () => void;
   saveLanguagePreference: (language: AppLanguage) => Promise<void>;
   saveScanProfilePreference: (scanProfile: ScanProfile, notifyToast: boolean) => Promise<void>;
+  saveDevToolsEnabledPreference: (enabled: boolean) => Promise<void>;
 }
 
 function createTextField(params: {
@@ -102,19 +97,7 @@ function getAiStatusBadge(draft: AiConfig): { text: string; active: boolean } {
 }
 
 export function createSettingsView(deps: SettingsViewDeps): SettingsViewController {
-  let devHeader: SubViewHeader | null = null;
   let profileSaveSeq = 0;
-
-  function ensureDevHeader(): SubViewHeader {
-    if (!devHeader) {
-      devHeader = createSubViewHeader({
-        backBtnId: "dev-back-btn",
-        titleIcon: Code2,
-        onBack: deps.onExitDevSubView,
-      });
-    }
-    return devHeader;
-  }
 
   async function saveLanguagePreference(language: AppLanguage): Promise<void> {
     state.languageSeq += 1;
@@ -324,27 +307,21 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     if (!state.aiConfig) {
       return;
     }
-    if (!enabled && state.devSubViewOpen) {
-      deps.devPanel.deactivate();
-      state.devSubViewOpen = false;
-    }
-    render();
+    deps.onDevModeChanged(enabled);
+    deps.onRenderActiveTab();
     try {
       const saved = await enqueueConfigSave((base) => ({ ...base, devToolsEnabled: enabled }));
       if (state.settingsDraft && state.settingsDraft.devToolsEnabled === enabled) {
         state.settingsDraft.devToolsEnabled = saved.devToolsEnabled;
       }
-      if (!saved.devToolsEnabled && state.devSubViewOpen) {
-        deps.devPanel.deactivate();
-        state.devSubViewOpen = false;
-      }
+      deps.onDevModeChanged(saved.devToolsEnabled);
     } catch (err) {
       if (state.settingsDraft && state.aiConfig) {
         state.settingsDraft.devToolsEnabled = state.aiConfig.devToolsEnabled;
       }
-      showToast(getCopy(state.language).toasts.settingsSaveError(String(err)));
+      showToast(getCopy(state.language).toasts.settingsSaveError(String(err)), "error");
     } finally {
-      render();
+      deps.onRenderActiveTab();
     }
   }
 
@@ -469,28 +446,8 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     }
   }
 
-  function render(skipDevRender = false): void {
+  function render(): void {
     const copy = getCopy(state.language);
-
-    if (state.devSubViewOpen) {
-      deps.panel.classList.add("is-dev-subview");
-      const subHeader = ensureDevHeader();
-      subHeader.update({
-        backText: copy.settings.backToSettings,
-        backDisabled: deps.devPanel.isBusy() || isMutating(),
-        titleText: copy.settings.devToolsSection,
-      });
-      if (
-        deps.devMountEl.parentElement !== deps.panel ||
-        subHeader.header.parentElement !== deps.panel
-      ) {
-        deps.panel.replaceChildren(subHeader.header, deps.devMountEl);
-      }
-      if (!skipDevRender) {
-        deps.devPanel.render();
-      }
-      return;
-    }
 
     const activeEl = document.activeElement;
     const focusedId =
@@ -498,7 +455,6 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
         ? activeEl.id
         : null;
     const prevScroll = deps.panel.scrollTop;
-    deps.panel.classList.remove("is-dev-subview");
     deps.panel.replaceChildren();
 
     const cfg = state.aiConfig;
@@ -544,7 +500,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     langSelect.addEventListener("change", () => {
       void saveLanguagePreference(langSelect.value as AppLanguage);
     });
-    langRow.append(iconTile(Globe, "blue"), langLabel, langSelect);
+    langRow.append(iconWell(Globe, "neutral"), langLabel, langSelect);
 
     const appearanceRow = el("div", "group-row has-tile setting-inline-row");
     const appearanceLabel = el("span", "group-row-main setting-row-label", copy.settings.appearance);
@@ -574,7 +530,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       });
       themeChips.append(chip);
     }
-    appearanceRow.append(iconTile(SunMoon, "purple"), appearanceLabel, themeChips);
+    appearanceRow.append(iconWell(SunMoon, "neutral"), appearanceLabel, themeChips);
 
     const profileRow = el("div", "group-row has-tile setting-inline-row");
     const profileLabel = el("span", "group-row-main setting-row-label", copy.settings.scanProfileLabel);
@@ -604,7 +560,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       });
       profileChips.append(chip);
     }
-    profileRow.append(iconTile(ScanSearch, "indigo"), profileLabel, profileChips);
+    profileRow.append(iconWell(ScanSearch, "neutral"), profileLabel, profileChips);
 
     const minRow = el("div", "group-row has-tile setting-inline-row");
     const minLabel = el("span", "group-row-main setting-row-label", copy.settings.minFolderSizeShort);
@@ -633,7 +589,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       });
       sizeChips.append(chip);
     }
-    minRow.append(iconTile(SlidersHorizontal, "teal"), minLabel, sizeChips);
+    minRow.append(iconWell(SlidersHorizontal, "neutral"), minLabel, sizeChips);
 
     const autostartRow = el("label", "group-row has-tile toggle-row is-compact");
     autostartRow.htmlFor = "autostart-toggle";
@@ -647,7 +603,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       void toggleAutostart(autostartSwitch.checked);
     });
     autostartRow.append(
-      iconTile(Power, "green"),
+      iconWell(Power, "neutral"),
       el("span", "group-row-main setting-row-label", copy.settings.autostartLabel),
       autostartSwitch,
     );
@@ -664,7 +620,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       void saveLowDiskAlertPreference(alertSwitch.checked);
     });
     alertRow.append(
-      iconTile(Bell, "orange"),
+      iconWell(Bell, "warn"),
       el("span", "group-row-main setting-row-label", copy.settings.lowDiskAlertShort),
       alertSwitch,
     );
@@ -690,7 +646,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       void saveDevToolsEnabledPreference(devModeSwitch.checked);
     });
     devModeRow.append(
-      iconTile(Code2, "indigo"),
+      iconWell(Code2, "accent"),
       el("span", "group-row-main setting-row-label", copy.settings.devModeLabel),
       devModeSwitch,
     );
@@ -702,16 +658,16 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       navBtn.type = "button";
       const navInfo = el("span", "group-row-main");
       navInfo.append(
-        el("span", "group-row-title", copy.settings.openDevTools),
+        el("span", "group-row-title", copy.tools.openInTools),
         el("span", "group-row-sub", copy.settings.devToolsSubLabel),
       );
       const trailing = el("span", "group-row-trailing");
       const chevron = el("span", "row-chevron");
       chevron.append(icon(ChevronRight, 13));
       trailing.append(chevron);
-      navBtn.append(iconTile(Terminal, "blue"), navInfo, trailing);
+      navBtn.append(iconWell(Terminal, "accent"), navInfo, trailing);
       navBtn.addEventListener("click", () => {
-        deps.onOpenDevSubView();
+        deps.onOpenDevInTools();
       });
       devGroup.append(navBtn);
     }
@@ -745,7 +701,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     const aiChev = el("span", "accordion-chevron");
     aiChev.append(icon(ChevronRight, 13));
     aiRight.append(aiBadge, aiChev);
-    aiSummary.append(iconTile(Cpu, "purple"), aiMain, aiRight);
+    aiSummary.append(iconWell(Cpu, "accent"), aiMain, aiRight);
 
     const aiBody = el("form", "aqua-accordion-body");
     aiBody.addEventListener("submit", (event) => {
@@ -923,7 +879,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     const ignoredChev = el("span", "accordion-chevron");
     ignoredChev.append(icon(ChevronRight, 13));
     ignoredRight.append(ignoredChev);
-    ignoredSummary.append(iconTile(EyeOff, "gray"), ignoredMain, ignoredRight);
+    ignoredSummary.append(iconWell(EyeOff, "neutral"), ignoredMain, ignoredRight);
 
     const ignoredBody = el("div", "aqua-accordion-body");
     if (cfg.ignoredPaths.length === 0) {
@@ -984,7 +940,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     const rulesChev = el("span", "accordion-chevron");
     rulesChev.append(icon(ChevronRight, 13));
     rulesLogsRight.append(rulesBadge, rulesChev);
-    rulesLogsSummary.append(iconTile(FileCode2, "teal"), rulesLogsMain, rulesLogsRight);
+    rulesLogsSummary.append(iconWell(FileCode2, "neutral"), rulesLogsMain, rulesLogsRight);
 
     const rulesLogsBody = el("div", "aqua-accordion-body");
 
@@ -1099,5 +1055,6 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     render,
     saveLanguagePreference,
     saveScanProfilePreference,
+    saveDevToolsEnabledPreference,
   };
 }

@@ -1,5 +1,11 @@
 # Atlas changelog
 
+## 1.0.0-beta.5
+
+- Complete **Atlas Topo** UI/UX refactor across both the macOS popover (`440x580`) and the cross-platform `egui` Disk Map.
+- MacOS popover: 4-tab layout (`Overview`, `Clean`, `Tools`, `Settings`), Topographic Storage Strip, explicit `Disk Map` (`Cmd+M`) header trigger, `1.2s` Hold-to-Confirm destructive sweep, stacking toasts, and `>=24x24px` WCAG SC 2.5.8 hit targets.
+- Disk Map (`egui`): 3-plane 2.5D pointer parallax drive chooser (`z-far` coordinate grid, `z-mid` topographic arcs, `z-near` spring cards), Cobalt treemap palette, optical hover loupe, specular top rim, proportional tooltip share bar, and animated scanning pulse ring.
+
 ## 1.0.0-beta.3
 
 - Empty the scanned contents of your Recycle Bin on one drive from its folder or your account folder. Check every selected file and folder for locks before starting. Keep Windows containers, unrelated files and other accounts intact.

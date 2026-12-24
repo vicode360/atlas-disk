@@ -11,11 +11,20 @@
       <div class="popover-toolbar">
         <header class="popover-header">
           <div class="brand">
-            <span id="brand-icon-slot" class="brand-mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24"><rect width="10" height="24" rx="3" fill="white"/><rect x="12" width="12" height="10" rx="3" fill="#d5ebff"/><rect x="12" y="12" width="12" height="12" rx="3" fill="#8cc1ff"/></svg></span>
+            <span id="brand-icon-slot" class="brand-mark" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24"><rect width="10" height="24" rx="2.5" fill="currentColor"/><rect x="12" width="12" height="10" rx="2.5" fill="currentColor" opacity="0.72"/><rect x="12" y="12" width="12" height="12" rx="2.5" fill="currentColor" opacity="0.48"/></svg></span>
             <h1 translate="no">Atlas</h1>
           </div>
           <div class="header-actions">
-            <button id="open-map" type="button" class="icon-btn" aria-label="Atlas" title="Atlas"><svg width="16" height="16" viewBox="0 0 24 24"><rect width="10" height="24" rx="3" fill="#7fb8ff"/><rect x="12" width="12" height="10" rx="3" fill="#5596ff"/><rect x="12" y="12" width="12" height="12" rx="3" fill="#3066d7"/></svg></button>
+            <button
+              id="open-map"
+              type="button"
+              class="map-launch-btn"
+              aria-label="Open Disk Map (⌘M)"
+              title="Open Disk Map (⌘M)"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><rect width="10" height="24" rx="2.5" fill="currentColor"/><rect x="12" width="12" height="10" rx="2.5" fill="currentColor" opacity="0.72"/><rect x="12" y="12" width="12" height="12" rx="2.5" fill="currentColor" opacity="0.48"/></svg>
+              <span id="open-map-label">Disk Map</span>
+            </button>
             <button
               id="update-header-btn"
               type="button"
@@ -34,7 +43,7 @@
           </div>
         </header>
 
-        <nav id="tab-list" class="segmented-control" role="tablist" aria-label="Main navigation" style="--active-idx: 0">
+        <nav id="tab-list" class="segmented-control" role="tablist" aria-label="Main navigation" style="--active-idx: 0; --segment-count: 4">
           <span class="segment-thumb" aria-hidden="true"></span>
           <button
             id="tab-resumo"
@@ -55,6 +64,16 @@
             aria-selected="false"
             aria-controls="panel-itens"
             data-tab="itens"
+          ></button>
+          <button
+            id="tab-tools"
+            type="button"
+            class="segment-btn"
+            role="tab"
+            tabindex="-1"
+            aria-selected="false"
+            aria-controls="panel-tools"
+            data-tab="tools"
           ></button>
           <button
             id="tab-ajustes"
@@ -85,6 +104,14 @@
       ></section>
 
       <section
+        id="panel-tools"
+        class="tab-panel"
+        role="tabpanel"
+        aria-labelledby="tab-tools"
+        hidden
+      ></section>
+
+      <section
         id="panel-ajustes"
         class="tab-panel"
         role="tabpanel"
@@ -96,16 +123,18 @@
         <div class="confirm-body">
           <span id="confirm-permanent-badge" class="confirm-permanent-badge" hidden></span>
           <p id="confirm-message" class="confirm-message"></p>
+          <p id="confirm-hold-hint" class="confirm-hint" hidden></p>
         </div>
         <div class="confirm-actions">
           <button id="confirm-cancel-btn" type="button" class="btn btn-secondary btn-xs">Cancel</button>
-          <button id="confirm-accept-btn" type="button" class="btn btn-danger btn-xs">
-            Move to Trash
+          <button id="confirm-accept-btn" type="button" class="btn btn-danger btn-xs hold-btn">
+            <span class="hold-progress" aria-hidden="true"></span>
+            <span id="confirm-accept-content" class="hold-btn-content">Move to Trash</span>
           </button>
         </div>
       </div>
 
-      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+      <div id="toast" class="toast-stack" role="status" aria-live="polite" aria-relevant="additions text"></div>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
